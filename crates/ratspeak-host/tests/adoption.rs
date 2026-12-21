@@ -244,7 +244,17 @@ async fn a_pin_identity_is_adopted_without_its_pin() {
     let (client, _events) = HostClient::connect(host.endpoint(), ClientKind::NetworkApp, "test")
         .await
         .unwrap();
-    let info = json(&client, "host_info", json!({})).await;
+    // Start-up reports `checking` and then `lxmf` before it reads the identity's protection.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let info = loop {
+        let info = json(&client, "host_info", json!({})).await;
+        let starting = info["stage"] == "checking" || info["stage"] == "lxmf";
+        if !starting || std::time::Instant::now() >= deadline {
+            break info;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(info["stage"], "hw_locked", "{info}");
     assert_eq!(info["adoption"]["state"], "done");
     assert_eq!(info["identity"]["locked"], true, "{info}");
     drop(client);
