@@ -121,7 +121,11 @@ pub fn start_over(data_root: &Path) -> Result<(), RecoverError> {
     let app_dir = data_root.join(".ratspeak");
     match opened::key(&app_dir) {
         Ok(Some(_)) => return Ok(()),
-        Err(ProfileKeyError::NotOnThisDevice | ProfileKeyError::Damaged(_)) => {}
+        Err(
+            ProfileKeyError::NotOnThisDevice
+            | ProfileKeyError::PasscodeNeeded
+            | ProfileKeyError::Damaged(_),
+        ) => {}
         Ok(None)
             if matches!(
                 opened::is_encrypted(&app_dir.join("ratspeak.db")),

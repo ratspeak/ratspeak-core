@@ -6,10 +6,12 @@ use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use rns_identity::identity::Identity;
 
 use crate::native::NativeKeystore;
+use crate::profile_key::passcode::{self, PasscodeError};
 use crate::profile_key::{self, FileKeystore, Keystore, ProfileKey, ProfileKeyError};
 
 /// Where a new profile's device secret goes. Opening needs no choice: the
@@ -109,6 +111,74 @@ pub fn recover(
     })?;
     held().insert(dir, key.clone());
     Ok(key)
+}
+
+/// Open the profile in `app_dir` with the passcode someone typed.
+pub fn unlock(app_dir: &Path, typed: &str) -> Result<ProfileKey, PasscodeError> {
+    let dir = app_dir.canonicalize().map_err(ProfileKeyError::from)?;
+    let file = FileKeystore::beside(&dir);
+    let key = passcode::open(&dir, &[&NativeKeystore, &file], typed, uptime())?;
+    held().insert(dir, key.clone());
+    Ok(key)
+}
+
+/// How many wrong passcodes were typed, and how long until another try.
+pub fn passcode_wait(app_dir: &Path) -> Result<(u32, Duration), PasscodeError> {
+    let file = FileKeystore::beside(app_dir);
+    passcode::waiting(app_dir, &[&NativeKeystore, &file], uptime())
+}
+
+/// From now on the open profile in `app_dir` opens only with `chosen`.
+pub fn set_passcode(app_dir: &Path, chosen: &str) -> Result<(), PasscodeError> {
+    let (dir, key) = opened_here(app_dir)?;
+    let file = FileKeystore::beside(&dir);
+    let store = profile_key::store_of(&dir, &[&NativeKeystore, &file])?;
+    passcode::set(&dir, &key, chosen, store)
+}
+
+/// The open profile in `app_dir` needs no passcode any more.
+pub fn remove_passcode(app_dir: &Path) -> Result<(), ProfileKeyError> {
+    let (dir, key) = opened_here(app_dir)?;
+    let file = FileKeystore::beside(&dir);
+    let store = profile_key::store_of(&dir, &[&NativeKeystore, &file])?;
+    passcode::remove(&dir, &key, store)
+}
+
+/// Its key, only when this process already holds it.
+fn opened_here(app_dir: &Path) -> Result<(PathBuf, ProfileKey), ProfileKeyError> {
+    let dir = app_dir.canonicalize()?;
+    let key = held().get(&dir).cloned();
+    Ok((dir, key.ok_or(ProfileKeyError::PasscodeNeeded)?))
+}
+
+/// The time since this device started, asleep or not.
+pub fn uptime() -> Duration {
+    #[cfg(unix)]
+    {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
+        #[cfg(target_vendor = "apple")]
+        const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC_RAW;
+        #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+        const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+        let mut now = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `now` is a valid timespec for the call to fill in. A failure
+        // leaves zero, which credits no time.
+        unsafe { libc::clock_gettime(CLOCK, &mut now) };
+        Duration::from_secs(u64::try_from(now.tv_sec).unwrap_or(0))
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetTickCount64() -> u64;
+        }
+        // SAFETY: takes nothing and only reads the time since the start.
+        Duration::from_millis(unsafe { GetTickCount64() })
+    }
 }
 
 /// Let a software identity open the profile it belongs to, if that has a key.
@@ -282,6 +352,28 @@ mod tests {
 
         profile_key::remove_identities(dir.path()).unwrap();
         assert!(profile_key::identities(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_passcode_is_needed_again_once_the_key_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = key_or_new(dir.path(), KeystoreChoice::File).unwrap();
+        set_passcode(dir.path(), "tidal-88").unwrap();
+        assert!(key(dir.path()).unwrap().is_some());
+        forget(dir.path());
+        assert!(matches!(
+            key_or_new(dir.path(), KeystoreChoice::File),
+            Err(ProfileKeyError::PasscodeNeeded)
+        ));
+        assert!(remove_passcode(dir.path()).is_err());
+        assert!(unlock(dir.path(), "wrong-1").is_err());
+        assert_eq!(passcode_wait(dir.path()).unwrap(), (1, Duration::ZERO));
+        let opened = unlock(dir.path(), "tidal-88").unwrap();
+        assert_eq!(opened.database(), made.database());
+        remove_passcode(dir.path()).unwrap();
+        forget(dir.path());
+        assert!(key(dir.path()).unwrap().is_some());
+        assert!(uptime() > Duration::ZERO);
     }
 
     #[test]
