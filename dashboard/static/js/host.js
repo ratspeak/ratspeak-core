@@ -18,7 +18,7 @@ var HOST_ACTION_FAILURES = {
 
 var HOST_UPDATES = ['app', 'network', 'both'];
 var HOST_BLOCKS = ['profile_in_use', 'newer_database', 'stopped', 'not_added', 'superseded', 'storage', 'incomplete', 'update_messenger',
-    'adopting', 'adopt_failed', 'legacy_profile', 'handover', 'moving', 'key_lost', 'keystore_unavailable'];
+    'adopting', 'adopt_failed', 'legacy_profile', 'handover', 'moving', 'key_lost', 'passcode_needed', 'keystore_unavailable'];
 var HOST_ADOPT_STAGES = ['copy', 'update', 'check'];
 // The one-time update shows its steps only once it has taken this long.
 var HOST_ADOPTING_SHOWN_AFTER_MS = 1000;
@@ -108,6 +108,9 @@ function hostStatusModel(state, pendingAction, appVersion) {
     }
     if (state.blocked === 'key_lost') {
         return { tone: 'warning', meta: 'Your data is locked', actions: [], locked: false };
+    }
+    if (state.blocked === 'passcode_needed') {
+        return { tone: 'warning', meta: 'Locked', actions: [], locked: false };
     }
     if (state.blocked === 'keystore_unavailable') {
         return { tone: 'warning', meta: 'Couldn’t open your data', actions: ['start'], locked: false };
@@ -532,6 +535,10 @@ function renderHost() {
     syncSettingsHostAvailability();
     if (typeof renderShellReach === 'function') renderShellReach();
     if (typeof syncTurnOffAction === 'function') syncTurnOffAction();
+    // The lock covers every view until the passcode is typed, the first time since the device started.
+    if (hostState.blocked === 'passcode_needed') {
+        if (!_hostPendingAction) RS.appLock.showRestart(hostDataOpened);
+    } else if (hostState.state === 'ready' || hostState.blocked) RS.appLock.clear('restart');
 }
 
 // Onboarding holds the page and ends with its own reload (setup.js); a restart it asked for still reloads.
@@ -573,6 +580,7 @@ function applyHostState(payload) {
         if (unlockedElsewhere) {
             var sheet = document.getElementById('hw-unlock-overlay');
             if (sheet) sheet.remove();
+            RS.appLock.clear();
         }
         if (unlockedElsewhere || (_hostUnavailableSeen && !hostReloadHeld())) {
             reloadFromHost();

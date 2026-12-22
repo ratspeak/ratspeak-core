@@ -417,7 +417,7 @@
   <section class="settings-restart-group" id="link-settings-body" aria-labelledby="link-settings-heading"><h3 class="ui-section-title" id="link-settings-heading">Links</h3><div class="ui-group">
     <div class="ui-prop" id="ns-mtu-row"><span class="ui-prop-text"><span class="ui-prop-label" id="ns-mtu-toggle-label">Link MTU discovery</span><span class="ui-prop-desc" id="ns-mtu-toggle-desc">Uses larger packets on fast links, so transfers finish sooner.</span></span><label class="ui-switch"><input type="checkbox" role="switch" id="ns-mtu-toggle" aria-labelledby="ns-mtu-toggle-label" aria-describedby="ns-mtu-toggle-desc" checked><span class="track"></span></label></div></div></section></div>
 
-<div class="settings-panel" id="panel-settings-privacy" role="region" aria-label="Privacy"><div class="ui-group">
+<div class="settings-panel" id="panel-settings-privacy" role="region" aria-label="Privacy"><div id="settings-app-lock" hidden></div><div class="ui-group">
     <div class="ui-prop"><span class="ui-prop-text"><span class="ui-prop-label" id="settings-activity-identity-protection-toggle-label">Protect Activity identities</span><span class="ui-prop-desc" id="settings-activity-identity-protection-toggle-desc">Hides names and addresses in Activity until you reveal them.</span></span><label class="ui-switch"><input type="checkbox" role="switch" id="settings-activity-identity-protection-toggle" aria-labelledby="settings-activity-identity-protection-toggle-label" aria-describedby="settings-activity-identity-protection-toggle-desc" checked><span class="track"></span></label></div></div>
   <h3 class="ui-section-title" id="settings-key-sync-heading" hidden>Encryption</h3>
   <div class="ui-group" id="settings-key-sync" hidden><div class="ui-prop"><span class="ui-prop-text"><span class="ui-prop-label" id="settings-key-sync-label">Keep the key in iCloud Keychain</span><span class="ui-prop-desc" id="settings-key-sync-desc">A new iPhone restored from a backup can open your data. Off, it needs your recovery phrase.</span></span><label class="ui-switch"><input type="checkbox" role="switch" id="settings-key-sync-toggle" aria-labelledby="settings-key-sync-label" aria-describedby="settings-key-sync-desc"><span class="track"></span></label></div></div>
@@ -606,6 +606,7 @@
 <script src="/static/js/action_popover.js?v=ui-20260924-4"></script>
 <script src="/static/js/ui_shared.js?v=ui-20260924-4"></script>
 <script src="/static/js/locked_data.js?v=ui-20260924-4"></script>
+<script src="/static/js/app_lock.js?v=ui-20260924-4"></script>
 <script src="/static/js/host.js?v=ui-20260924-4"></script>
 <script src="/static/js/activity.js?v=ui-20260924-4"></script>
 <script src="/static/js/health.js?v=ui-20260924-4"></script>

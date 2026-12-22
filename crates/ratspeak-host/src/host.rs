@@ -925,6 +925,7 @@ impl Host {
             sealing.stop().await;
         }
         let state = self.state;
+        state.keep_app_lock_seen();
         // The offline host ran no runtime: stopping is the pool and the lock.
         if state.profile().is_offline() {
             let _ = ratspeak_ipc::owner::remove_owner(&self.root);

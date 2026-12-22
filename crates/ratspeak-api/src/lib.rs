@@ -125,6 +125,7 @@ pub const SECRET_REPLIES: &[&str] = &[
 /// editing, hosting, keys and identities stay with Ratspeak Core.
 pub const MESSENGER_COMMANDS: &[&str] = &[
     "accept_public_channel_consent",
+    "add_app_lock_key",
     "add_contact",
     "add_paper_message",
     "api_adoption_notice_seen",
@@ -177,6 +178,7 @@ pub const MESSENGER_COMMANDS: &[&str] = &[
     "api_trusted_link_hosts",
     "api_version",
     "app_in_use",
+    "app_lock_challenge",
     "append_attachment_stage",
     "audio_attach",
     "audio_detach",
@@ -256,6 +258,7 @@ pub const MESSENGER_COMMANDS: &[&str] = &[
     "send_lxmf_with_staged_attachment",
     "send_reaction",
     "set_announce_ratspeak_usage",
+    "set_app_lock_biometrics",
     "set_appearance",
     "set_auto_announce",
     "set_ble_peer_duration",
@@ -284,6 +287,7 @@ pub const MESSENGER_COMMANDS: &[&str] = &[
     "trust_link_host",
     "try_waiting_now",
     "unblock_contact",
+    "unlock_app",
     "unlock_identity",
     "unregister_client_alerts",
     "untrust_link_host",

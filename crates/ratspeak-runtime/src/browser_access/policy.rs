@@ -28,6 +28,12 @@ pub const ADMIN_COMMANDS: &[&str] = &[
     "rename_bridge_device",
     "remove_bridge_device",
     "bridge_page_login",
+    "add_app_lock_key",
+    "recover_app_lock",
+    "remove_app_passcode",
+    "set_app_lock_biometrics",
+    "set_app_lock_minutes",
+    "set_app_passcode",
 ];
 
 pub fn is_administration(name: &str) -> bool {

@@ -118,11 +118,14 @@ pub fn end_passcode(app_dir: &Path, secret: &str, pin: Option<&str>) -> Result<(
 }
 
 /// Open the profile at `data_root` with the passcode someone typed, so the
-/// next host does. No host may be serving it.
+/// next host does and is not locked. No host may be serving it.
 pub fn unlock(data_root: &Path, typed: &str) -> Result<(), PasscodeError> {
     let _owner = own(data_root).map_err(|_| PasscodeError::Unchecked(VaultError::Busy))?;
     let _job = job();
-    opened::unlock(&data_root.join(".ratspeak"), typed).map(drop)
+    let app_dir = data_root.join(".ratspeak");
+    opened::unlock(&app_dir, typed)?;
+    opened::set_left(&app_dir, opened::Left::Typed)?;
+    Ok(())
 }
 
 /// Whether the profile at `data_root` opens by now: iCloud Keychain can bring

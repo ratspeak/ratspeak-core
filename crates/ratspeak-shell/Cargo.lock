@@ -3531,7 +3531,9 @@ dependencies = [
 name = "ratspeak-shell"
 version = "1.0.2"
 dependencies = [
+ "base64 0.22.1",
  "block2",
+ "core-foundation 0.10.1",
  "gio",
  "hex",
  "jni 0.19.0",
@@ -3545,6 +3547,7 @@ dependencies = [
  "ratspeak-ipc",
  "ratspeak-ipc-client",
  "ratspeak-vault",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "tauri",

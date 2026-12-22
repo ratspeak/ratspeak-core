@@ -73,24 +73,15 @@ function identitySetInlineError(id, message) {
     }
 }
 
-// The last wrong PIN erased the identity: its sheet goes, and a notice says
-// what restores it. True when `err` was that refusal.
-function identityErasedNotice(err) {
-    if (!err || err.code !== 'identity_erased') return false;
-    closeIdentityModal();
-    rsAlert({ title: 'Identity erased', message: err.message, closeText: 'OK' });
-    loadIdentities();
-    return true;
-}
-
 function identityPinError(err, fallback) {
     var msg = (err && err.message) ? err.message : (fallback || 'PIN failed.');
+    if (RS.appLock.word() === 'passcode') return String(msg);
     return String(msg)
         .replace(/passcode/g, 'PIN')
         .replace(/Passcode/g, 'PIN');
 }
 
-// A key, phrase or access file is released with its identity's PIN, or after
+// A key, phrase or access file is released with the passcode, or after
 // an explicit confirmation when it has none; the backend requires the same.
 // `send(auth)` makes the request with `{ passcode }` or `{ confirmed: true }`
 // and resolves its result. Resolves null when declined. In the PIN sheet every
@@ -104,21 +95,22 @@ function authorizeIdentityKey(target, opts, send) {
             danger: !!opts.danger
         }).then(function(ok) { return ok ? send({ confirmed: true }) : null; });
     }
+    var word = RS.appLock.word();
     return new Promise(function(resolve) {
         showIdentityModal(opts.title,
             '<p>' + escapeHtml(opts.message) + '</p>' +
-            identityField('identity-key-pin', opts.pinLabel || 'PIN', { type: 'password', maxlength: 128, help: opts.pinHelp ? escapeHtml(opts.pinHelp) : '' }) +
+            identityField('identity-key-pin', word === 'passcode' ? 'Passcode' : 'PIN', { type: 'password', maxlength: 128 }) +
             identityErrorHtml('identity-key-error'),
             function() {
                 var pin = document.getElementById('identity-key-pin').value;
                 var errEl = document.getElementById('identity-key-error');
                 function fail(text) { if (errEl) { errEl.textContent = text; errEl.style.display = ''; } }
-                if (!pin) { fail('Enter your PIN.'); return; }
+                if (!pin) { fail('Enter your ' + word + '.'); return; }
                 return send({ passcode: pin }).then(function(result) {
                     closeIdentityModal();
                     resolve(result);
                 }, function(err) {
-                    if (!identityErasedNotice(err)) fail(identityPinError(err, 'PIN failed.'));
+                    fail(identityPinError(err, 'That didn’t work. Try again.'));
                 });
             }, opts.danger ? 'danger' : '');
         var btn = document.getElementById('identity-modal-confirm');
@@ -128,6 +120,7 @@ function authorizeIdentityKey(target, opts, send) {
 window.authorizeIdentityKey = authorizeIdentityKey;
 
 function identityPasscodeOptionHtml(prefix, opts) {
+    if (!RS.appLock.identityPins()) return '';
     opts = opts || {};
     var label = opts.label || 'Protect with a PIN';
     var help = opts.help || 'Ratspeak Core asks for it when it starts or switches to this identity. A forgotten PIN can’t be recovered; your recovery phrase still works.';
@@ -581,8 +574,8 @@ function identityDetailHtml(ident) {
             '</div></section>';
     }
 
-    var protectedIdentity = ident.is_hardware || ident.passcode_protected;
-    var autoLock = protectedIdentity
+    var ownPins = RS.appLock.identityPins();
+    var autoLock = ident.is_hardware || (ownPins && ident.passcode_protected)
         ? _identityProp('Auto-lock', 'Locks again this long after you unlock it. Switching identities or restarting Ratspeak Core locks it too.',
             '<button type="button" class="ui-select ui-select--inline" data-identity-action="autolock" aria-haspopup="menu"><span class="v">' +
                 escapeHtml(_identityAutoLockLabel(_identityAutoLockSeconds)) + '</span>' + RS.kit.icon('chevron-down') + '</button>')
@@ -596,7 +589,7 @@ function identityDetailHtml(ident) {
             '</div><p class="ui-group-foot">The private key never leaves the key, so there’s no recovery phrase or export. Keep the key safe.</p></section>';
     } else {
         security = '<section aria-labelledby="identity-g-sec"><h3 class="ui-section-title" id="identity-g-sec">Security and backup</h3><div class="ui-group">' +
-            (ident.passcode_protected
+            (!ownPins ? '' : ident.passcode_protected
                 ? _identityProp('PIN', 'On. Ratspeak Core asks for it when it starts or switches to it.', _identitySmallBtn('Change PIN', 'pin-change'))
                 : _identityProp('PIN', 'Not set.', _identitySmallBtn('Set PIN', 'pin-set'))) +
             (ident.has_mnemonic
@@ -618,7 +611,7 @@ function identityDetailHtml(ident) {
     var created = identityCreatedText(ident);
     var detailRows = [];
     if (created) detailRows.push(['Created', escapeHtml(created)]);
-    detailRows.push(['Key', ident.is_hardware ? 'Hardware key' : 'Kept on this device' + (ident.passcode_protected ? ', locked with a PIN' : '')]);
+    detailRows.push(['Key', ident.is_hardware ? 'Hardware key' : 'Kept on this device' + (ownPins && ident.passcode_protected ? ', locked with a PIN' : '')]);
     var details = '<section aria-labelledby="identity-g-det"><h3 class="ui-section-title" id="identity-g-det">Details</h3>' + identityDlHtml(detailRows, true) + '</section>';
     var deleteLabel = ident.is_hardware ? 'Remove identity' : 'Delete identity';
     var danger = '<div class="person-danger">' +
@@ -1291,9 +1284,10 @@ function handleIdentityExportError(err) {
 
 function openEncryptedIdentityExportModal(hash, target) {
     var protectedIdentity = !!(target && target.passcode_protected);
+    var word = RS.appLock.word();
     var body = '<p>The backup PIN locks the .rsi file. You need it to import this identity on another device.</p>' +
         (protectedIdentity
-            ? identityField('identity-export-identity-pin', 'Identity PIN', { type: 'password', maxlength: 128 })
+            ? identityField('identity-export-identity-pin', word === 'passcode' ? 'Passcode' : 'Identity PIN', { type: 'password', maxlength: 128 })
             : '') +
         backupPinFieldsHtml('identity-export-backup', true, 'backup PIN');
     showIdentityModal('Export a Ratspeak backup', body, function() {
@@ -1303,7 +1297,7 @@ function openEncryptedIdentityExportModal(hash, target) {
         var auth = { confirmed: true };
         if (protectedIdentity) {
             var identityPin = document.getElementById('identity-export-identity-pin').value;
-            if (!identityPin) { fail("Enter this identity's PIN."); return; }
+            if (!identityPin) { fail('Enter your ' + word + '.'); return; }
             auth = { identityPasscode: identityPin };
         }
         var pin = readBackupPin('identity-export-backup', true);
@@ -1313,7 +1307,7 @@ function openEncryptedIdentityExportModal(hash, target) {
             closeIdentityModal();
             return saveIdentityExportPayload(payload, hash).catch(handleIdentityExportError);
         }, function(err) {
-            if (!identityErasedNotice(err)) fail(identityPinError(err, 'Could not export the identity'));
+            fail(identityPinError(err, 'Could not export the identity'));
         });
     }, '', 'Export');
 }
@@ -1376,7 +1370,6 @@ function openSetPasscodeModal(target, isChange) {
             showToast(isChange ? 'PIN changed' : 'PIN set', 'toast-success', 3000);
             loadIdentities();
         }).catch(function(err) {
-            if (identityErasedNotice(err)) return;
             if (errEl) { errEl.textContent = identityPinError(err, 'Could not set PIN'); errEl.style.display = ''; }
         });
     }, '', isChange ? 'Change PIN' : 'Set PIN');
@@ -1441,7 +1434,6 @@ function openRemovePasscodeModal(target) {
                 showToast('PIN removed', 'toast-success', 3000);
                 loadIdentities();
             }).catch(function(err) {
-                if (identityErasedNotice(err)) return;
                 if (errEl) { errEl.textContent = identityPinError(err, 'Could not remove PIN'); errEl.style.display = ''; }
             });
         }, 'danger', 'Remove PIN'
@@ -2447,43 +2439,32 @@ function removeHardwareIdentity(target) {
     });
 }
 
-// ---- Protected identity unlock (PIN prompt) ----
-// Shown when the active identity is hardware-backed or software PIN-protected
-// (on boot, or after the auto-lock timeout). Unlocking re-inits the runtime.
+// ---- Unlock ----
+// The app's lock is app_lock.js's. A hardware key asks for its own PIN here,
+// on boot or after its auto-lock; unlocking re-inits the runtime.
 
 var _hwLockedHash = null;
-var _hwLockedKind = 'hardware'; // 'hardware' (YubiKey PIN) | 'passcode' (software)
 var _hwUnlockPending = false;
 
 // While this window's unlock is out, its answer (not the host's next state)
-// decides what the page does: an erased identity's notice outlives the switch.
+// decides what the page does.
 function hwUnlockPending() { return _hwUnlockPending; }
 
-// Launch/timeout unlock prompt. Handles both a hardware-key PIN and a software
-// passcode (kind) through the generic identity unlock command.
 function showHwUnlock(hash, kind) {
     if (typeof hash === 'string' && hash) _hwLockedHash = hash;
-    if (kind === 'passcode' || kind === 'hardware') _hwLockedKind = kind;
-    var isPass = _hwLockedKind === 'passcode';
+    if (kind === 'passcode') { RS.appLock.show(); return; }
     var existing = document.getElementById('hw-unlock-overlay');
     if (existing) existing.remove();
     var overlay = document.createElement('div');
     overlay.id = 'hw-unlock-overlay';
     overlay.className = 'hw-unlock-overlay';
     overlay.style.display = 'flex';
-    var title = isPass ? 'Unlock your identity' : 'Unlock your hardware key';
-    var sub = isPass
-        ? 'Enter your PIN to continue.'
-        : 'Enter your YubiKey PIN to continue. Keep the key plugged in.';
-    var inputAttrs = isPass
-        ? 'type="password" autocomplete="off" maxlength="128" placeholder="PIN"'
-        : 'type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="PIN"';
     overlay.innerHTML =
         '<div class="hw-unlock-card">' +
             '<div class="hw-unlock-icon">' + HW_BADGE_ICON + '</div>' +
-            '<div class="hw-unlock-title">' + title + '</div>' +
-            '<div class="hw-unlock-sub">' + sub + '</div>' +
-            '<input id="hw-unlock-pin" class="hw-unlock-input" ' + inputAttrs + '>' +
+            '<div class="hw-unlock-title">Unlock your hardware key</div>' +
+            '<div class="hw-unlock-sub">Enter your YubiKey PIN to continue. Keep the key plugged in.</div>' +
+            '<input id="hw-unlock-pin" class="hw-unlock-input" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="PIN">' +
             '<div id="hw-unlock-error" class="hw-unlock-error" style="display:none"></div>' +
             '<button id="hw-unlock-btn" class="hw-unlock-btn" disabled>Unlock</button>' +
             '<button id="hw-unlock-reset" class="hw-unlock-btn hw-unlock-reset" style="display:none;">Reset security key</button>' +
@@ -2493,14 +2474,14 @@ function showHwUnlock(hash, kind) {
     document.body.appendChild(overlay);
     var input = overlay.querySelector('#hw-unlock-pin');
     var btn = overlay.querySelector('#hw-unlock-btn');
-    var validLen = function(v) { return isPass ? v.length >= 6 : (v.length >= 6 && v.length <= 8); };
+    var validLen = function(v) { return v.length >= 6 && v.length <= 8; };
     input.addEventListener('input', function() { btn.disabled = !validLen(input.value); });
     input.addEventListener('keydown', function(e) {
         if (e.key === 'Enter' && !btn.disabled) _hwDoUnlock();
     });
     btn.addEventListener('click', _hwDoUnlock);
     overlay.querySelector('#hw-unlock-reset').addEventListener('click', _hwResetLockedIdentity);
-    overlay.querySelector('#hw-unlock-cancel').addEventListener('click', _hwUnlockCancel);
+    overlay.querySelector('#hw-unlock-cancel').addEventListener('click', function() { _hwUnlockCancel(); });
     overlay.querySelector('#hw-unlock-forget').addEventListener('click', _hwForgetLockedIdentity);
     setTimeout(function() { if (!isMobile()) input.focus(); }, 120);
 }
@@ -2512,8 +2493,7 @@ function _hwDoUnlock() {
     var err = document.getElementById('hw-unlock-error');
     var resetBtn = document.getElementById('hw-unlock-reset');
     var secret = input ? input.value : '';
-    var isPass = _hwLockedKind === 'passcode';
-    if (secret.length < 6 || (!isPass && secret.length > 8)) return;
+    if (secret.length < 6 || secret.length > 8) return;
     btn.disabled = true;
     btn.textContent = 'Unlocking…';
     if (resetBtn) resetBtn.style.display = 'none';
@@ -2531,10 +2511,7 @@ function _hwDoUnlock() {
         btn.textContent = 'Unlock';
         if (input) input.value = '';
         var msg;
-        if (isPass) {
-            // From three tries left the host's words warn of the erase.
-            msg = typeof res.remaining === 'number' && res.error ? res.error : 'Incorrect PIN.';
-        } else if (res.locked) {
+        if (res.locked) {
             msg = 'This key is locked after too many wrong PINs. Reset the security key to use it again.';
             btn.disabled = true;
             if (resetBtn) resetBtn.style.display = '';
@@ -2546,37 +2523,13 @@ function _hwDoUnlock() {
         if (err) { err.textContent = msg; err.style.display = ''; }
     }).catch(function(e) {
         _hwUnlockPending = false;
-        if (e && e.code === 'identity_erased') {
-            _hwShowErased(e.message);
-            return;
-        }
         btn.disabled = false;
         btn.textContent = 'Unlock';
         if (err) { err.textContent = (e && e.message) || 'Unlock failed.'; err.style.display = ''; }
     });
 }
 
-// The sheet's last word on an identity the last wrong PIN erased.
-function _hwShowErased(message) {
-    var overlay = document.getElementById('hw-unlock-overlay');
-    if (!overlay) return;
-    overlay.querySelector('.hw-unlock-title').textContent = 'Identity erased';
-    overlay.querySelector('.hw-unlock-sub').textContent = message;
-    ['#hw-unlock-pin', '#hw-unlock-error', '#hw-unlock-reset', '#hw-unlock-cancel', '#hw-unlock-forget'].forEach(function(sel) {
-        var el = overlay.querySelector(sel);
-        if (el) el.style.display = 'none';
-    });
-    var btn = overlay.querySelector('#hw-unlock-btn');
-    var next = btn.cloneNode(false);
-    next.textContent = 'Continue';
-    next.disabled = false;
-    next.addEventListener('click', function() { window.location.reload(); });
-    btn.replaceWith(next);
-    next.focus();
-}
-
 function _hwResetLockedIdentity() {
-    if (_hwLockedKind !== 'hardware') return;
     var err = document.getElementById('hw-unlock-error');
     _hwResetPivWithConfirmation({
         title: 'Reset security key?',
@@ -2620,7 +2573,7 @@ function _hwResetLockedIdentity() {
 
 // Escape hatch: switch to another identity (e.g. a key that can't be unlocked
 // because it was re-provisioned, or the wrong key is plugged in).
-function _hwUnlockCancel() {
+function _hwUnlockCancel(tell) {
     var err = document.getElementById('hw-unlock-error');
     RS.invoke('api_list_identities').then(function(list) {
         list = list || [];
@@ -2629,12 +2582,13 @@ function _hwUnlockCancel() {
             if (list[i] && list[i].hash !== _hwLockedHash) { other = list[i]; break; }
         }
         if (!other) {
+            if (tell) { tell('This is your only identity on this device.'); return; }
             if (err) {
                 err.textContent = 'This is your only identity on this device. You can remove the local registration and return to setup; the YubiKey itself will not be erased.';
                 err.style.display = '';
             }
             var forget = document.getElementById('hw-unlock-forget');
-            if (forget && _hwLockedKind === 'hardware' && _hwLockedHash) forget.style.display = '';
+            if (forget && _hwLockedHash) forget.style.display = '';
             return;
         }
         RS.invoke('switch_identity', { hash: other.hash }).finally(function() {
@@ -2644,7 +2598,7 @@ function _hwUnlockCancel() {
 }
 
 function _hwForgetLockedIdentity() {
-    if (!_hwLockedHash || _hwLockedKind !== 'hardware') return;
+    if (!_hwLockedHash) return;
     var err = document.getElementById('hw-unlock-error');
     rsConfirm({
         title: 'Remove hardware identity?',

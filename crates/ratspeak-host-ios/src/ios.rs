@@ -116,6 +116,7 @@ pub unsafe extern "C" fn ratspeak_host_ios_start(
         .filter(|version| !version.is_empty())
         .unwrap_or_else(|| ratspeak_common::version::display_version().to_owned());
     PROCESS.call_once(|| {
+        ratspeak_ipc::ignore_broken_pipes();
         ratspeak_host::process::harden();
         let _ = ratspeak_diagnostics::init("host");
         ratspeak_vault::on_low_memory(release_memory);

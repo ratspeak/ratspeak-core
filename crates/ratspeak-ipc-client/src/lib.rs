@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 pub use link::{HostLink, HostState, LinkEvent, LinkHold, PAUSE_GRACE, TokenProvider};
 pub use ratspeak_api as api;
 use ratspeak_api::{BinaryCommand, Command, Event, Secret};
+#[cfg(target_os = "ios")]
+pub use ratspeak_ipc::ignore_broken_pipes;
 pub use ratspeak_ipc::owner;
 use ratspeak_ipc::transport::{FrameReader, TransportError, Writer, connect, write_frame};
 /// Apps outside the host's package connect through a hand-off (`Endpoint::Handoff`).

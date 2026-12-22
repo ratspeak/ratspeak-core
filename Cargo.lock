@@ -3341,6 +3341,7 @@ dependencies = [
  "ratspeak-runtime",
  "ratspeak-vault",
  "rcgen",
+ "ring",
  "rmpv",
  "rns-crypto",
  "rns-identity",

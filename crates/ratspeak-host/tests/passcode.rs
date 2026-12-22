@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use ratspeak_ipc_client::{CallReply, ClientKind, ErrorBody, HostClient};
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout};
@@ -140,6 +142,7 @@ async fn only_a_restarted_device_asks_again() {
     let (host, client) = started(root.path()).await;
     set_up(&client, "Sam").await;
     call(&client, "set_app_passcode", json!({ "passcode": PASSCODE })).await;
+    call(&client, "set_app_lock_minutes", json!({ "minutes": 0 })).await;
     drop(client);
     drop(host);
 
@@ -147,6 +150,12 @@ async fn only_a_restarted_device_asks_again() {
     reaches(&client, "ready").await;
     let lock = call(&client, "api_app_lock", json!({})).await;
     assert_eq!(lock["locked"], false, "{lock}");
+    drop(client);
+    drop(host);
+
+    // Locked by hand, which only the passcode ends.
+    let (host, client) = started(root.path()).await;
+    call(&client, "lock_app", json!({})).await;
     drop(client);
     drop(host);
 
@@ -164,7 +173,18 @@ async fn only_a_restarted_device_asks_again() {
         recover(root.path(), &json!({ "passcode": PASSCODE })),
         json!({ "ok": true })
     );
+    // Typed once: the host it starts does not ask again, and the next one goes
+    // by how that was left.
+    let (host, client) = started(root.path()).await;
+    reaches(&client, "ready").await;
+    let lock = call(&client, "api_app_lock", json!({})).await;
+    assert_eq!(lock["locked"], false, "{lock}");
+    call(&client, "lock_app", json!({})).await;
+    drop(client);
+    drop(host);
     let (_host, client) = started(root.path()).await;
+    reaches(&client, "hw_locked").await;
+    unlock(&client, PASSCODE).await;
     reaches(&client, "ready").await;
     call(
         &client,
@@ -213,6 +233,160 @@ async fn an_identitys_own_pin_becomes_the_passcode() {
     let wrong = refused(&client, "reveal_identity_mnemonic", reveal(WRONG)).await;
     assert_eq!(wrong.code, "unauthorized", "{}", wrong.message);
     call(&client, "reveal_identity_mnemonic", reveal(PASSCODE)).await;
+    drop(client);
+    drop(host);
+}
+
+/// An app's key, as its device's secure hardware holds one.
+struct AppKey(ring::signature::EcdsaKeyPair);
+
+impl AppKey {
+    fn new() -> Self {
+        use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        Self(
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
+                .unwrap(),
+        )
+    }
+
+    fn public(&self) -> String {
+        use ring::signature::KeyPair;
+        BASE64.encode(self.0.public_key().as_ref())
+    }
+
+    /// What `unlock_app` takes for the host's next challenge.
+    async fn proof(&self, client: &HostClient) -> Value {
+        let asked = call(client, "app_lock_challenge", json!({})).await;
+        let challenge = BASE64.decode(asked["challenge"].as_str().unwrap()).unwrap();
+        let message = [ratspeak_common::APP_LOCK_PROOF, &challenge].concat();
+        let signature = self
+            .0
+            .sign(&ring::rand::SystemRandom::new(), &message)
+            .unwrap();
+        json!({ "key": self.public(), "signature": BASE64.encode(signature.as_ref()) })
+    }
+}
+
+/// Leave the app until it locks by itself.
+async fn left_alone(client: &HostClient) {
+    call(
+        client,
+        "api_set_foreground",
+        json!({ "args": { "foreground": false } }),
+    )
+    .await;
+    reaches(client, "hw_locked").await;
+}
+
+/// On an iPhone without Ratspeak Core the host stops as its window goes, and
+/// starts again with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_that_stops_with_its_window_counts_the_time_away() {
+    let root = quiet_root();
+    let (host, client) = started(root.path()).await;
+    set_up(&client, "Sam").await;
+    let seen = |seen: bool| json!({ "args": { "foreground": seen } });
+    call(&client, "api_set_foreground", seen(true)).await;
+    call(&client, "set_app_passcode", json!({ "passcode": PASSCODE })).await;
+    call(&client, "set_app_lock_minutes", json!({ "minutes": 0 })).await;
+    call(&client, "api_set_foreground", seen(false)).await;
+    drop(client);
+    drop(host);
+    tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+
+    // Twice: the first start keeps what it found.
+    for _ in 0..2 {
+        let (host, client) = started(root.path()).await;
+        call(&client, "api_set_foreground", seen(true)).await;
+        reaches(&client, "hw_locked").await;
+        call(&client, "api_set_foreground", seen(false)).await;
+        drop(client);
+        drop(host);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_apps_key_opens_what_locked_by_itself() {
+    let root = quiet_root();
+    let (host, client) = started(root.path()).await;
+    set_up(&client, "Sam").await;
+    let early = refused(
+        &client,
+        "set_app_lock_biometrics",
+        json!({ "enabled": true }),
+    )
+    .await;
+    assert_eq!(early.message, "Set a passcode first");
+    call(&client, "set_app_passcode", json!({ "passcode": PASSCODE })).await;
+    call(&client, "set_app_lock_minutes", json!({ "minutes": 0 })).await;
+    let (app, stranger) = (AppKey::new(), AppKey::new());
+    let add = json!({ "key": app.public() });
+    let off = refused(&client, "add_app_lock_key", add.clone()).await;
+    assert_eq!(off.message, "Biometrics are off");
+    call(
+        &client,
+        "set_app_lock_biometrics",
+        json!({ "enabled": true }),
+    )
+    .await;
+    let lock = call(&client, "add_app_lock_key", add.clone()).await;
+    assert_eq!(lock["biometrics"], true, "{lock}");
+
+    left_alone(&client).await;
+    let lock = call(&client, "api_app_lock", json!({})).await;
+    assert_eq!(lock["biometrics_ready"], true, "{lock}");
+    // No key is added to a locked app, and only a known one opens it, once.
+    let more = json!({ "key": stranger.public() });
+    assert_eq!(
+        refused(&client, "add_app_lock_key", more).await.code,
+        "locked"
+    );
+    let proof = stranger.proof(&client).await;
+    assert_eq!(
+        refused(&client, "unlock_app", proof).await.code,
+        "unauthorized"
+    );
+    let proof = app.proof(&client).await;
+    let lock = call(&client, "unlock_app", proof.clone()).await;
+    assert_eq!(lock["locked"], false, "{lock}");
+    reaches(&client, "ready").await;
+    left_alone(&client).await;
+    assert_eq!(
+        refused(&client, "unlock_app", proof).await.code,
+        "unauthorized",
+        "a proof is for one challenge"
+    );
+
+    // It opens a host that restarted while locked; Lock now takes the passcode.
+    drop(client);
+    drop(host);
+    let (host, client) = started(root.path()).await;
+    reaches(&client, "hw_locked").await;
+    call(&client, "unlock_app", app.proof(&client).await).await;
+    let lock = call(&client, "lock_app", json!({})).await;
+    assert_eq!(lock["biometrics_ready"], false, "{lock}");
+    let proof = app.proof(&client).await;
+    assert_eq!(
+        refused(&client, "unlock_app", proof).await.code,
+        "unauthorized"
+    );
+    assert_eq!(unlock(&client, PASSCODE).await["ok"], true);
+
+    // Turned off, it opens nothing any more.
+    call(
+        &client,
+        "set_app_lock_biometrics",
+        json!({ "enabled": false }),
+    )
+    .await;
+    left_alone(&client).await;
+    let proof = app.proof(&client).await;
+    assert_eq!(
+        refused(&client, "unlock_app", proof).await.code,
+        "unauthorized"
+    );
     drop(client);
     drop(host);
 }

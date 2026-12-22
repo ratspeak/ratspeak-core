@@ -1210,7 +1210,7 @@ function runConnectingProgress() {
         RS.invoke('api_startup_progress').then(function(data) {
             if (_setupStartRun !== run) return;
             if (data && data.stage === 'hw_locked') {
-                // Active identity is locked — prompt for the PIN. Unlock
+                // Locked: ask for the passcode or the key's PIN. Unlock
                 // re-inits the runtime and reloads the app.
                 stopSetupStartRun();
                 if (typeof showHwUnlock === 'function') showHwUnlock(data.hw_locked, data.hw_locked_kind);

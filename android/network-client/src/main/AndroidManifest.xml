@@ -6,6 +6,8 @@
         android:name="org.ratspeak.permission.APPS"
         android:protectionLevel="signature" />
     <uses-permission android:name="org.ratspeak.permission.APPS" />
+    <!-- A fingerprint or face opens the lock ([RatspeakBiometry]). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Every app that uses the network must see its package. -->
     <queries>

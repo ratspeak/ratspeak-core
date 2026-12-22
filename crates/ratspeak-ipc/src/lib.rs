@@ -27,3 +27,11 @@ pub use message::{
 pub use ratspeak_api::{API_VERSION, ApiRange, ApiVersion};
 pub use ring::{EventClass, ReplayRing};
 pub use version::{PROTOCOL, ProtocolVersion, check_api, negotiate};
+
+/// Writing to an end that closed fails instead of ending the process. Rust
+/// does this before `main`, which an iPhone app or extension enters another way.
+#[cfg(target_os = "ios")]
+pub fn ignore_broken_pipes() {
+    // SAFETY: ignoring a signal installs no handler.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+}

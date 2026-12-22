@@ -41,7 +41,10 @@ function _rsBootstrapOnLoad() {
             showToast(data.profile_lock_warning, 'toast-warning', 5000);
         }
         if (data && data.rns_config_notice) _showRnsConfigNoticeOnce(data.rns_config_notice);
-        if (!locked) _rsLoadIdentityViews();
+        if (!locked) {
+            _rsLoadIdentityViews();
+            RS.appLock.arrived();
+        }
     }).catch(function() { _rsLoadIdentityViews(); });
 }
 

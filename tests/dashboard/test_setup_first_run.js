@@ -138,6 +138,7 @@ async function boot(w) {
         w.reloads.push(by);
     };
     const RS = {
+        appLock: { shown: () => false, clear: () => false, showRestart() {}, word: () => 'PIN', arrived() {} },
         invoke(name, args) {
             if (!page.alive) return new Promise(() => {});
             w.calls.push(name);

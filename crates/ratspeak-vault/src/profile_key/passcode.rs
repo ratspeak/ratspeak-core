@@ -280,15 +280,29 @@ pub fn remove(
 /// file outlasts the boot.
 const OPENED_FILE: &str = "passcode.opened";
 
-/// Its two ways to be wrapped say whether the app was locked.
-const fn opened_way(locked: bool) -> &'static str {
-    if locked { "opened-locked" } else { "opened" }
+/// How the app was left, which the way that file is wrapped says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    Open,
+    Locked,
+    /// The passcode was typed to start a host, and none has started since.
+    Typed,
+}
+
+impl Left {
+    const fn way(self) -> &'static str {
+        match self {
+            Self::Open => "opened",
+            Self::Locked => "opened-locked",
+            Self::Typed => "opened-typed",
+        }
+    }
 }
 
 pub fn keep_opened(
     app_dir: &Path,
     key: &ProfileKey,
-    locked: bool,
+    left: Left,
     keystores: &[&dyn Keystore],
     boot: &[u8],
 ) -> Result<(), ProfileKeyError> {
@@ -297,18 +311,18 @@ pub fn keep_opened(
         return forget_opened(app_dir);
     };
     let secret = held_secret(&file, store_named(keystores, &way.store)?)?;
-    let sealed = wrap(key, &both(&secret, boot), opened_way(locked), &file.profile);
+    let sealed = wrap(key, &both(&secret, boot), left.way(), &file.profile);
     durable_write(&app_dir.join(OPENED_FILE), sealed.as_bytes()).map_err(io::Error::other)?;
     Ok(())
 }
 
-/// The key [`keep_opened`] kept, and whether the app was locked. One from
+/// The key [`keep_opened`] kept, and how the app was left. One from
 /// before the device restarted is deleted.
 pub fn opened(
     app_dir: &Path,
     keystores: &[&dyn Keystore],
     boot: &[u8],
-) -> Result<Option<(ProfileKey, bool)>, ProfileKeyError> {
+) -> Result<Option<(ProfileKey, Left)>, ProfileKeyError> {
     let Some(sealed) = read_file_bounded(&app_dir.join(OPENED_FILE), 4096)? else {
         return Ok(None);
     };
@@ -318,9 +332,9 @@ pub fn opened(
     {
         let secret = held_secret(&file, store_named(keystores, &way.store)?)?;
         let with = both(&secret, boot);
-        for locked in [false, true] {
-            if let Ok(key) = unwrap(sealed, &with, opened_way(locked), &file.profile) {
-                return Ok(Some((key, locked)));
+        for left in [Left::Open, Left::Locked, Left::Typed] {
+            if let Ok(key) = unwrap(sealed, &with, left.way(), &file.profile) {
+                return Ok(Some((key, left)));
             }
         }
     }
@@ -804,22 +818,22 @@ mod tests {
         let (dir, store, key) = locked();
         let path = dir.path();
         assert!(opened(path, &[&store], b"boot 1").unwrap().is_none());
-        for was in [true, false] {
+        for was in [Left::Locked, Left::Typed, Left::Open] {
             keep_opened(path, &key, was, &[&store], b"boot 1").unwrap();
-            let (kept, locked) = opened(path, &[&store], b"boot 1").unwrap().unwrap();
-            assert_eq!((*kept.0, locked), (*key.0, was));
+            let (kept, left) = opened(path, &[&store], b"boot 1").unwrap().unwrap();
+            assert_eq!((*kept.0, left), (*key.0, was));
         }
         // Nothing to a new passcode's secret or to another boot.
         set(path, &key, "another-1", &store).unwrap();
         assert!(opened(path, &[&store], b"boot 1").unwrap().is_none());
-        keep_opened(path, &key, false, &[&store], b"boot 1").unwrap();
+        keep_opened(path, &key, Left::Open, &[&store], b"boot 1").unwrap();
         assert!(opened(path, &[&store], b"boot 2").unwrap().is_none());
         assert!(!path.join(OPENED_FILE).exists());
 
-        keep_opened(path, &key, false, &[&store], b"boot 2").unwrap();
+        keep_opened(path, &key, Left::Open, &[&store], b"boot 2").unwrap();
         remove(path, &key, &store).unwrap();
         assert!(!path.join(OPENED_FILE).exists());
-        keep_opened(path, &key, false, &[&store], b"boot 2").unwrap();
+        keep_opened(path, &key, Left::Open, &[&store], b"boot 2").unwrap();
         assert!(!path.join(OPENED_FILE).exists());
     }
 

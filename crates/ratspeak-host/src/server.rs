@@ -826,13 +826,17 @@ fn answers(name: &str) -> bool {
 /// Commands that do not depend on the identity session.
 const SESSION_FREE: &[&str] = &[
     // The lock over the whole app.
+    "add_app_lock_key",
     "api_app_lock",
     "app_in_use",
+    "app_lock_challenge",
     "lock_app",
     "recover_app_lock",
     "remove_app_passcode",
+    "set_app_lock_biometrics",
     "set_app_lock_minutes",
     "set_app_passcode",
+    "unlock_app",
     "host_info",
     "host_clients",
     "api_set_foreground",
@@ -878,13 +882,17 @@ const SESSION_FREE: &[&str] = &[
 /// identity's and waits for the unlock.
 const LOCK_FREE: &[&str] = &[
     // The lock over the whole app.
+    "add_app_lock_key",
     "api_app_lock",
     "app_in_use",
+    "app_lock_challenge",
     "lock_app",
     "recover_app_lock",
     "remove_app_passcode",
+    "set_app_lock_biometrics",
     "set_app_lock_minutes",
     "set_app_passcode",
+    "unlock_app",
     // Your devices: the device's, not an identity's.
     "api_bridge",
     "set_bridge_share",
@@ -1064,7 +1072,13 @@ pub(crate) fn app_name(kind: ClientKind) -> &'static str {
 
 /// What the messenger also calls on a host of its own, with no Ratspeak Core
 /// to show a recovery phrase.
-const EMBEDDED_MESSENGER_COMMANDS: &[&str] = &["reveal_identity_mnemonic", "set_identity_backup"];
+const EMBEDDED_MESSENGER_COMMANDS: &[&str] = &[
+    "remove_app_passcode",
+    "reveal_identity_mnemonic",
+    "set_app_lock_minutes",
+    "set_app_passcode",
+    "set_identity_backup",
+];
 
 fn may_call(kind: ClientKind, profile: Profile, name: &str) -> bool {
     match kind {
@@ -1769,7 +1783,15 @@ mod tests {
             ));
             assert!(may_call(kind, Profile::Full, "api_hub_interfaces"));
             for name in ratspeak_runtime::browser_access::policy::ADMIN_COMMANDS {
-                assert!(!may_call(kind, Profile::Full, name), "{name}");
+                // Ratspeak opens its own lock beside Ratspeak Core too.
+                let own_lock = kind == ClientKind::Messenger
+                    && [
+                        "add_app_lock_key",
+                        "recover_app_lock",
+                        "set_app_lock_biometrics",
+                    ]
+                    .contains(name);
+                assert_eq!(may_call(kind, Profile::Full, name), own_lock, "{name}");
             }
         }
     }

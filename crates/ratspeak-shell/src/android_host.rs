@@ -191,6 +191,51 @@ pub fn static_int_with_context(class: &str, method: &str) -> Option<i32> {
     })
 }
 
+const BIOMETRY_CLASS: &str = "org.ratspeak.core.client.RatspeakBiometry";
+
+/// A static `String method(Context[, byte[]])` of the prompt's class.
+pub(crate) fn biometry(method: &str, proof: Option<&[u8]>) -> Option<String> {
+    with_class(BIOMETRY_CLASS, |env, class| {
+        let app = application(env)?;
+        let answer = match proof {
+            Some(proof) => {
+                let proof = env.byte_array_from_slice(proof)?;
+                let proof = JObject::from(proof);
+                env.call_static_method(
+                    class,
+                    method,
+                    "(Landroid/content/Context;[B)Ljava/lang/String;",
+                    &[JValue::Object(app), JValue::Object(proof)],
+                )?
+            }
+            None => env.call_static_method(
+                class,
+                method,
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[JValue::Object(app)],
+            )?,
+        }
+        .l()?;
+        if answer.is_null() {
+            return Err(jni::errors::Error::NullPtr("no answer"));
+        }
+        Ok(String::from(env.get_string(JString::from(answer))?))
+    })
+}
+
+pub(crate) fn cover_in_switcher(on: bool) {
+    with_class(BIOMETRY_CLASS, |env, class| {
+        let app = application(env)?;
+        env.call_static_method(
+            class,
+            "coverInSwitcher",
+            "(Landroid/content/Context;Z)V",
+            &[JValue::Object(app), JValue::Bool(on.into())],
+        )
+        .map(drop)
+    });
+}
+
 fn with_client<T>(call: impl FnOnce(&JNIEnv, JClass) -> jni::errors::Result<T>) -> Option<T> {
     with_class(CLIENT_CLASS, call)
 }

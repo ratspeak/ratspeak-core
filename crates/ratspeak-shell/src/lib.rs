@@ -13,6 +13,7 @@ pub mod android_host;
 pub mod appimage;
 pub mod autostart;
 pub mod badge;
+pub mod biometry;
 pub mod commands;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod core_host;
@@ -663,7 +664,10 @@ pub fn install_at(
     #[cfg(target_os = "android")]
     android_window::installed(app);
     #[cfg(target_os = "ios")]
-    lifecycle::observe(app);
+    {
+        ratspeak_ipc_client::ignore_broken_pipes();
+        lifecycle::observe(app);
+    }
     watch_owner_lock(app.clone());
 
     let handle = app.clone();

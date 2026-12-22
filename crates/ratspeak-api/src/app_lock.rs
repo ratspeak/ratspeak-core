@@ -26,6 +26,25 @@ crate::commands! {
     /// Someone types or clicks in a window. On a computer, where one can stay
     /// open all day, being away also means this stopped.
     AppInUse = "app_in_use" {} -> Ack;
+    /// Let a face or finger open it too, in both apps. Turning it off forgets
+    /// every app's key.
+    SetAppLockBiometrics = "set_app_lock_biometrics" { enabled: bool } -> AppLock;
+    /// An app's own key: the base64 of its uncompressed P-256 point. The
+    /// device's secure hardware signs with it only for an enrolled face or
+    /// finger.
+    AddAppLockKey = "add_app_lock_key" { key: String } -> AppLock;
+    /// What the next [`UnlockApp`] signs, once.
+    AppLockChallenge = "app_lock_challenge" {} -> LockChallenge;
+    /// `signature` is the base64 of an ASN.1 ECDSA SHA-256 signature over
+    /// `ratspeak_common::APP_LOCK_PROOF` and the challenge's bytes.
+    UnlockApp = "unlock_app" { key: String, signature: String } -> AppLock;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LockChallenge {
+    /// Base64.
+    pub challenge: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +61,10 @@ pub struct AppLock {
     pub available: bool,
     /// A recovery phrase ended the last passcode, and there is no new one yet.
     pub ended: bool,
+    /// A face or finger may open it, and would now: not after Lock now, nor
+    /// two weeks after the passcode was last typed.
+    pub biometrics: bool,
+    pub biometrics_ready: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -63,6 +63,7 @@ function load({ confirm = true, protectedIdentity = false, format = 'reticulum',
         identityDisplayName: ident => ident.nickname,
         window: {},
         RS: {
+            appLock: { shown: () => false, clear: () => false, showRestart() {}, word: () => 'PIN', arrived() {} },
             kit: {
                 icon: () => '',
                 dialog(opts) {
@@ -83,7 +84,6 @@ function load({ confirm = true, protectedIdentity = false, format = 'reticulum',
     vm.runInContext([
         functionSource(stateSource, 'escapeHtml'),
         functionSource(identitySource, 'identityPinError'),
-        functionSource(identitySource, 'identityErasedNotice'),
         functionSource(identitySource, 'identityField'),
         functionSource(identitySource, 'identityErrorHtml'),
         functionSource(identitySource, 'base64ToBytes'),
@@ -170,7 +170,7 @@ const opts = { title: 'Copy Secret', message: 'A <secret>.', confirmText: 'Copy'
     await settle();
     let sheet2 = h.seen.modals[0];
     assert.equal(sheet2.title, 'Show the recovery phrase?');
-    assert.match(sheet2.body, /Fir\u2019s PIN/);
+    assert.match(sheet2.body, /for="identity-key-pin">PIN<\/label>/);
     h.field('identity-key-pin').value = 'wrong pin';
     await sheet2.onConfirm();
     assert.equal(h.field('identity-key-error').textContent, 'Incorrect PIN');
@@ -235,7 +235,7 @@ const opts = { title: 'Copy Secret', message: 'A <secret>.', confirmText: 'Copy'
     h.field('identity-export-backup-pin').value = 'backup pin';
     h.field('identity-export-backup-pin-confirm').value = 'backup pin';
     assert.equal(backup.onConfirm(), undefined, 'no identity PIN, no request');
-    assert.equal(h.field('identity-export-backup-pin-error').textContent, "Enter this identity's PIN.");
+    assert.equal(h.field('identity-export-backup-pin-error').textContent, "Enter your PIN.");
     h.field('identity-export-identity-pin').value = 'wrong pin';
     await backup.onConfirm();
     assert.equal(h.field('identity-export-backup-pin-error').textContent, 'Incorrect PIN');
@@ -249,44 +249,6 @@ const opts = { title: 'Copy Secret', message: 'A <secret>.', confirmText: 'Copy'
     ]);
     assert.equal(h.seen.closed, 1);
     assert.deepEqual(h.seen.saved, ['Ratspeak identity backup']);
-
-    // The last wrong PIN: the sheet goes, a notice says so, and the list is re-read.
-    const warning = 'Incorrect PIN. 1 try left before this identity is erased. Its recovery phrase restores it.';
-    const erasedCopy = 'Too many wrong PINs, so this identity was erased. Its recovery phrase restores it.';
-    const erased = Object.assign(new Error(erasedCopy), { code: 'identity_erased' });
-    h = load({
-        protectedIdentity: true,
-        replies: { reveal_identity_mnemonic: [Object.assign(unauthorized(warning), { tries_left: 1 }), erased] }
-    });
-    h.context.RS.recoveryPhrase.view(h.target);
-    await settle();
-    sheet2 = h.seen.modals[0];
-    h.field('identity-key-pin').value = 'wrong pin';
-    await sheet2.onConfirm();
-    assert.equal(h.field('identity-key-error').textContent, warning);
-    assert.equal(h.seen.closed, 0);
-    await sheet2.onConfirm();
-    await settle();
-    assert.equal(h.seen.closed, 1, 'the sheet of an erased identity closes');
-    assert.deepEqual(h.seen.alerts.map(a => [a.title, a.message]), [['Identity erased', erasedCopy]]);
-    assert.equal(h.seen.loads, 1);
-    assert.deepEqual(h.seen.shown, []);
-
-    h = load({
-        protectedIdentity: true,
-        format: 'ratspeak',
-        replies: { api_export_identity_backup_base64: [erased] }
-    });
-    h.context.exportIdentityBackup(HASH);
-    await settle();
-    backup = h.seen.modals[0];
-    h.field('identity-export-backup-pin').value = 'backup pin';
-    h.field('identity-export-backup-pin-confirm').value = 'backup pin';
-    h.field('identity-export-identity-pin').value = 'wrong pin';
-    await backup.onConfirm();
-    assert.equal(h.seen.closed, 1);
-    assert.equal(h.seen.alerts.length, 1);
-    assert.equal(h.field('identity-export-backup-pin-error').textContent, '');
 
     // A new backup PIN counts characters: three emoji are six UTF-16 units.
     h = load();

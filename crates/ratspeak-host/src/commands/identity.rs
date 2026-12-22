@@ -598,6 +598,7 @@ pub(crate) fn pin_refusal(error: vault::VaultError) -> AppError {
 /// Remove `hash` with its data. A live or locked identity's session ends
 /// first, and the most recently used other one takes over, or setup when
 /// none is left. Answers how many identities remain.
+#[cfg(feature = "hardware")]
 pub(crate) async fn remove_identity_held<F>(
     state: &Arc<AppState>,
     hash: &str,
@@ -1615,6 +1616,7 @@ pub(crate) async fn switch_identity_session_held(
 
 /// After the live identity is removed the most recently used one takes over,
 /// as at a cold start. The caller holds the lifecycle lock as a transition.
+#[cfg(feature = "hardware")]
 async fn activate_most_recent_identity(
     state: &Arc<AppState>,
     lifecycle: &OwnedIdentitySwitchGuard,

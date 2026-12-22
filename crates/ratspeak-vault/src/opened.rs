@@ -11,6 +11,7 @@ use std::time::Duration;
 use rns_identity::identity::Identity;
 
 use crate::native::NativeKeystore;
+pub use crate::profile_key::passcode::Left;
 use crate::profile_key::passcode::{self, PasscodeError};
 use crate::profile_key::{self, FileKeystore, Keystore, ProfileKey, ProfileKeyError};
 use crate::{VaultError, VaultJob, boot};
@@ -145,7 +146,7 @@ pub fn unlock(app_dir: &Path, typed: &str) -> Result<ProfileKey, PasscodeError> 
     let file = FileKeystore::beside(&dir);
     let key = passcode::open(&dir, &[&NativeKeystore, &file], typed, boot::uptime())?;
     held().insert(dir.clone(), key.clone());
-    set_locked(&dir, false)?;
+    set_left(&dir, Left::Open)?;
     Ok(key)
 }
 
@@ -154,28 +155,28 @@ pub fn has_passcode(app_dir: &Path) -> Result<bool, ProfileKeyError> {
     passcode::is_set(app_dir)
 }
 
-/// Whether the app was locked when a host last ran, or the device restarted
-/// since. Never without a passcode.
-pub fn was_locked(app_dir: &Path) -> Result<bool, ProfileKeyError> {
+/// How the app was left when a host last ran; `Locked` if the device restarted
+/// since. `Open` without a passcode.
+pub fn was_left(app_dir: &Path) -> Result<Left, ProfileKeyError> {
     if !passcode::is_set(app_dir)? {
-        return Ok(false);
+        return Ok(Left::Open);
     }
     let file = FileKeystore::beside(app_dir);
     let kept = match boot::id() {
         Some(boot) => passcode::opened(app_dir, &[&NativeKeystore, &file], &boot)?,
         None => None,
     };
-    Ok(kept.is_none_or(|(_, locked)| locked))
+    Ok(kept.map_or(Left::Locked, |(_, left)| left))
 }
 
-/// The open profile in `app_dir` stays open for the next host, and says
-/// whether the app is locked.
-pub fn set_locked(app_dir: &Path, locked: bool) -> Result<(), ProfileKeyError> {
+/// The open profile in `app_dir` stays open for the next host, and says how
+/// the app was left.
+pub fn set_left(app_dir: &Path, left: Left) -> Result<(), ProfileKeyError> {
     let (dir, key) = opened_here(app_dir)?;
     let file = FileKeystore::beside(&dir);
     let boot = boot::id()
         .ok_or_else(|| ProfileKeyError::KeystoreUnavailable("this boot has no id".into()))?;
-    passcode::keep_opened(&dir, &key, locked, &[&NativeKeystore, &file], &boot)
+    passcode::keep_opened(&dir, &key, left, &[&NativeKeystore, &file], &boot)
 }
 
 /// How many wrong passcodes were typed, and how long until another try.
@@ -190,7 +191,7 @@ pub fn set_passcode(app_dir: &Path, chosen: &str) -> Result<(), PasscodeError> {
     let file = FileKeystore::beside(&dir);
     let store = profile_key::store_of(&dir, &[&NativeKeystore, &file])?;
     passcode::set(&dir, &key, chosen, store)?;
-    set_locked(&dir, false)?;
+    set_left(&dir, Left::Open)?;
     Ok(())
 }
 
@@ -453,14 +454,14 @@ mod tests {
         let made = key_or_new(dir.path(), KeystoreChoice::File).unwrap();
         set_passcode(dir.path(), "tidal-88").unwrap();
         assert!(key(dir.path()).unwrap().is_some());
-        for locked in [false, true] {
-            set_locked(dir.path(), locked).unwrap();
+        for left in [Left::Open, Left::Locked, Left::Typed] {
+            set_left(dir.path(), left).unwrap();
             forget(dir.path());
             assert!(key(dir.path()).unwrap().is_some());
-            assert_eq!(was_locked(dir.path()).unwrap(), locked);
+            assert_eq!(was_left(dir.path()).unwrap(), left);
         }
         passcode::forget_opened(dir.path()).unwrap();
-        assert!(was_locked(dir.path()).unwrap());
+        assert_eq!(was_left(dir.path()).unwrap(), Left::Locked);
         forget(dir.path());
         assert!(matches!(
             key_or_new(dir.path(), KeystoreChoice::File),
@@ -476,7 +477,7 @@ mod tests {
         remove_passcode(dir.path()).unwrap();
         forget(dir.path());
         assert!(key(dir.path()).unwrap().is_some());
-        assert!(!was_locked(dir.path()).unwrap());
+        assert_eq!(was_left(dir.path()).unwrap(), Left::Open);
     }
 
     #[test]

@@ -222,7 +222,7 @@
         var requestEpoch = epoch;
         var content = '';
         try {
-            // The active identity's PIN, or a confirmation when it has none.
+            // The passcode, or a confirmation when there is none.
             content = await authorizeIdentityKey(activeIdentity(), {
                 title: 'Copy Access Configuration',
                 message: 'This configuration includes the control key of your local Reticulum service. It is an admin credential: an app that has it can read this device\'s network state, drop its paths and block identities. Copy it only to apps you trust.',

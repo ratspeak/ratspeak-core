@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ratspeak_api::app_lock::{AppLock, LOCK_MINUTES};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use ratspeak_api::app_lock::{AppLock, LOCK_MINUTES, LockChallenge};
 use ratspeak_api::identity::{LockKind, SetPasscodeArgs, UnlockFailure, UnlockOutcome};
 use ratspeak_api::{Ack, Secret};
 use ratspeak_runtime::vault::opened;
@@ -22,8 +24,10 @@ use crate::{State, vault};
 const WHILE_LOCKED: &[&str] = &[
     "api_app_lock",
     "app_in_use",
+    "app_lock_challenge",
     "lock_app",
     "recover_app_lock",
+    "unlock_app",
     "unlock_identity",
     "api_startup_progress",
     "api_version",
@@ -89,6 +93,8 @@ async fn lock_info(state: &Arc<AppState>) -> AppResult<AppLock> {
             wait_secs: wait.as_secs(),
             available: matches!(opened::key(app_dir), Ok(Some(_))),
             ended: !passcode && state.app_passcode_ended(),
+            biometrics: passcode && state.app_lock_biometrics(),
+            biometrics_ready: locked && state.app_lock_takes_a_key(),
         })
     })
     .await
@@ -210,6 +216,79 @@ pub async fn app_in_use(state: State<'_, Arc<AppState>>) -> AppResult<Ack> {
     Ok(Ack { ok: true })
 }
 
+#[ratspeak_host_macros::command(contract = ratspeak_api::app_lock::SetAppLockBiometrics)]
+pub async fn set_app_lock_biometrics(
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> AppResult<AppLock> {
+    if enabled && !state.app_has_passcode() {
+        return Err(AppError::bad_request("Set a passcode first"));
+    }
+    state.set_app_lock_biometrics(enabled);
+    lock_info(&state).await
+}
+
+#[ratspeak_host_macros::command(contract = ratspeak_api::app_lock::AddAppLockKey)]
+pub async fn add_app_lock_key(state: State<'_, Arc<AppState>>, key: String) -> AppResult<AppLock> {
+    // An uncompressed P-256 point.
+    let point = BASE64.decode(&key).unwrap_or_default();
+    if point.len() != 65 || point[0] != 4 {
+        return Err(AppError::bad_request("Not a P-256 public key"));
+    }
+    if !state.add_app_lock_key(key) {
+        return Err(AppError::bad_request("Biometrics are off"));
+    }
+    lock_info(&state).await
+}
+
+#[ratspeak_host_macros::command(contract = ratspeak_api::app_lock::AppLockChallenge)]
+pub async fn app_lock_challenge(state: State<'_, Arc<AppState>>) -> AppResult<LockChallenge> {
+    Ok(LockChallenge {
+        challenge: BASE64.encode(state.app_lock_challenge()),
+    })
+}
+
+#[ratspeak_host_macros::command(contract = ratspeak_api::app_lock::UnlockApp)]
+pub async fn unlock_app(
+    state: State<'_, Arc<AppState>>,
+    key: String,
+    signature: String,
+) -> AppResult<AppLock> {
+    let worker = Arc::clone(&state);
+    let opened = tokio::task::spawn_blocking(move || {
+        let opened =
+            worker.open_app_lock_with(&key, |challenge| signed(&key, &signature, challenge));
+        // A host that restarts finds it open too.
+        opened.then(|| opened::set_left(&worker.config.data_dir, opened::Left::Open))
+    })
+    .await
+    .map_err(|_| AppError::internal("app unlock task panicked"))?;
+    match opened {
+        None => Err(AppError::unauthorized("Enter your passcode.")),
+        Some(kept) => {
+            if let Err(error) = kept {
+                tracing::warn!(
+                    reason = "lock_not_kept",
+                    kind = error.kind(),
+                    "a host that restarts now is locked"
+                );
+            }
+            lock_info(&state).await
+        }
+    }
+}
+
+/// Whether `key` signed `challenge`, both as an app sends them.
+fn signed(key: &str, signature: &str, challenge: &[u8; 32]) -> bool {
+    let (Ok(point), Ok(signature)) = (BASE64.decode(key), BASE64.decode(signature)) else {
+        return false;
+    };
+    let proof = [ratspeak_common::APP_LOCK_PROOF, challenge].concat();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_ASN1, point)
+        .verify(&proof, &signature)
+        .is_ok()
+}
+
 #[ratspeak_host_macros::command(contract = ratspeak_api::app_lock::RecoverAppLock)]
 pub async fn recover_app_lock(
     state: State<'_, Arc<AppState>>,
@@ -291,6 +370,29 @@ pub(crate) async fn check(state: &Arc<AppState>, typed: Option<Secret>) -> AppRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_apps_own_key_over_this_challenge_opens_it() {
+        use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+        let rng = ring::rand::SystemRandom::new();
+        let pair = || {
+            let pkcs8 =
+                EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).unwrap()
+        };
+        let (app, other) = (pair(), pair());
+        let key = BASE64.encode(app.public_key().as_ref());
+        let sign = |pair: &EcdsaKeyPair, message: &[u8]| {
+            BASE64.encode(pair.sign(&rng, message).unwrap().as_ref())
+        };
+        let challenge = [7; 32];
+        let proof = [ratspeak_common::APP_LOCK_PROOF, &challenge].concat();
+        assert!(signed(&key, &sign(&app, &proof), &challenge));
+        assert!(!signed(&key, &sign(&app, &proof), &[8; 32]));
+        assert!(!signed(&key, &sign(&app, &challenge), &challenge));
+        assert!(!signed(&key, &sign(&other, &proof), &challenge));
+        assert!(!signed(&key, "", &challenge));
+    }
 
     #[test]
     fn every_command_a_locked_app_answers_exists() {

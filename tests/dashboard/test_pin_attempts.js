@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-// Wrong PINs: from three tries left the PIN sheet shows the host's warning,
-// and the PIN that erases the identity leaves the sheet saying so. A key-only
-// YubiKey's PUK is shown once, as a recovery phrase is.
+// A YubiKey's own PIN: the sheet says how many tries the key has left. A
+// key-only YubiKey's PUK is shown once, as a recovery phrase is.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -73,12 +72,10 @@ function load(reply) {
         _hwProvisionFailure(error) { throw error; }
     };
     vm.runInNewContext([
-        "var _hwLockedKind = 'passcode';",
         'var _hwUnlockPending = false;',
         'var _hwCtx = {};',
         functionSource(identity, 'hwUnlockPending'),
         functionSource(identity, '_hwDoUnlock'),
-        functionSource(identity, '_hwShowErased'),
         functionSource(identity, '_hwProvisionHardwareOnly'),
         functionSource(identity, '_hwShowPuk'),
         functionSource(identity, '_hwCopyPuk')
@@ -86,45 +83,25 @@ function load(reply) {
     return { context, get, seen };
 }
 
-function failure(error, remaining) {
-    return () => Promise.resolve({ ok: false, kind: 'passcode', error, locked: false, remaining });
+function failure(error, remaining, locked = false) {
+    return () => Promise.resolve({ ok: false, kind: 'hardware', error, locked, remaining });
 }
 
 (async () => {
-    // Plenty left: the plain refusal.
-    let h = load(failure('Incorrect PIN', undefined));
-    h.get('hw-unlock-pin').value = 'wrong-pin';
+    let h = load(failure('Wrong PIN', 2));
+    h.get('hw-unlock-pin').value = '1234567';
     h.context._hwDoUnlock();
     assert.equal(h.context.hwUnlockPending(), true, 'the answer is awaited');
     await settle();
     assert.equal(h.context.hwUnlockPending(), false);
-    assert.equal(h.get('hw-unlock-error').textContent, 'Incorrect PIN.');
-
-    // Three or fewer: the host's warning, with what restores the identity.
-    const warning = 'Incorrect PIN. 2 tries left before this identity is erased. Its recovery phrase restores it.';
-    h = load(failure(warning, 2));
-    h.get('hw-unlock-pin').value = 'wrong-pin';
-    h.context._hwDoUnlock();
-    await settle();
-    assert.equal(h.get('hw-unlock-error').textContent, warning);
+    assert.equal(h.get('hw-unlock-error').textContent, 'Incorrect PIN — 2 attempts left.');
     assert.equal(h.get('hw-unlock-btn').disabled, false, 'tries remain');
 
-    // The last one: the sheet says the identity is gone; Continue starts over.
-    const erased = 'Too many wrong PINs, so this identity was erased. Its recovery phrase restores it.';
-    h = load(() => Promise.reject(Object.assign(new Error(erased), { code: 'identity_erased' })));
-    h.get('hw-unlock-pin').value = 'wrong-pin';
+    h = load(failure('Wrong PIN', 0, true));
+    h.get('hw-unlock-pin').value = '1234567';
     h.context._hwDoUnlock();
     await settle();
-    assert.equal(h.context.hwUnlockPending(), false);
-    assert.equal(h.get('title').textContent, 'Identity erased');
-    assert.equal(h.get('sub').textContent, erased);
-    assert.equal(h.get('hw-unlock-pin').style.display, 'none');
-    assert.equal(h.get('hw-unlock-cancel').style.display, 'none');
-    const next = h.get('hw-unlock-btn').replaced;
-    assert.equal(next.textContent, 'Continue');
-    assert.equal(h.seen.reloads, 0);
-    next.listeners.click();
-    assert.equal(h.seen.reloads, 1);
+    assert.match(h.get('hw-unlock-error').textContent, /locked/);
 
     // Key-only provisioning shows the new PUK once, covered until asked.
     h = load(() => Promise.resolve({ hash: 'ab', lxmf_hash: 'cd', puk: '40912738' }));

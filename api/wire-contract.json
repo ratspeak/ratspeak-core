@@ -89,6 +89,14 @@
         "$ref": "#/outputs/ActivityStatus"
       }
     },
+    "add_app_lock_key": {
+      "args": {
+        "$ref": "#/inputs/AddAppLockKey"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
+      }
+    },
     "add_backbone_connection": {
       "args": {
         "$ref": "#/inputs/AddBackboneConnection"
@@ -874,6 +882,14 @@
       },
       "reply": {
         "$ref": "#/outputs/Ack"
+      }
+    },
+    "app_lock_challenge": {
+      "args": {
+        "$ref": "#/inputs/AppLockChallenge"
+      },
+      "reply": {
+        "$ref": "#/outputs/LockChallenge"
       }
     },
     "append_attachment_stage": {
@@ -2006,6 +2022,14 @@
         "$ref": "#/outputs/Toggled"
       }
     },
+    "set_app_lock_biometrics": {
+      "args": {
+        "$ref": "#/inputs/SetAppLockBiometrics"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
+      }
+    },
     "set_app_lock_minutes": {
       "args": {
         "$ref": "#/inputs/SetAppLockMinutes"
@@ -2420,6 +2444,14 @@
       },
       "reply": {
         "$ref": "#/outputs/ContactUnblocked"
+      }
+    },
+    "unlock_app": {
+      "args": {
+        "$ref": "#/inputs/UnlockApp"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
       }
     },
     "unlock_identity": {
@@ -3132,6 +3164,17 @@
         }
       ]
     },
+    "AddAppLockKey": {
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
     "AddBackboneConnection": {
       "properties": {
         "args": {
@@ -3358,6 +3401,9 @@
       "type": "object"
     },
     "AppInUse": {
+      "type": "object"
+    },
+    "AppLockChallenge": {
       "type": "object"
     },
     "AppRouteArgs": {
@@ -7732,6 +7778,17 @@
       ],
       "type": "object"
     },
+    "SetAppLockBiometrics": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
     "SetAppLockMinutes": {
       "properties": {
         "minutes": {
@@ -8737,6 +8794,21 @@
       },
       "required": [
         "hash"
+      ],
+      "type": "object"
+    },
+    "UnlockApp": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "signature"
       ],
       "type": "object"
     },
@@ -10675,6 +10747,12 @@
         "available": {
           "type": "boolean"
         },
+        "biometrics": {
+          "type": "boolean"
+        },
+        "biometrics_ready": {
+          "type": "boolean"
+        },
         "ended": {
           "type": "boolean"
         },
@@ -10710,7 +10788,9 @@
         "misses",
         "wait_secs",
         "available",
-        "ended"
+        "ended",
+        "biometrics",
+        "biometrics_ready"
       ],
       "type": "object"
     },
@@ -18465,6 +18545,17 @@
       },
       "required": [
         "available"
+      ],
+      "type": "object"
+    },
+    "LockChallenge": {
+      "properties": {
+        "challenge": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "challenge"
       ],
       "type": "object"
     },

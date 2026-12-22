@@ -96,6 +96,7 @@ function loadHost(responses) {
         recoveries: []
     };
     var RS = {
+        appLock: { shown: () => false, clear: () => false, showRestart() {}, word: () => 'PIN', arrived() {} },
         invoke: function(name) {
             harness.invokes.push(name);
             var response = harness.responses[name];

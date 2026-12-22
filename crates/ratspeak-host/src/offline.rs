@@ -23,6 +23,7 @@ pub enum Class {
 /// in [`NETWORK`]; a contract fails one in neither.
 pub const STORAGE: &[&str] = &[
     "accept_public_channel_consent",
+    "add_app_lock_key",
     "add_contact",
     "api_adoption_notice_seen",
     "api_app_lock",
@@ -61,6 +62,7 @@ pub const STORAGE: &[&str] = &[
     "api_trusted_link_hosts",
     "api_version",
     "app_in_use",
+    "app_lock_challenge",
     "append_attachment_stage",
     "begin_attachment_stage",
     "block_contact",
@@ -97,6 +99,7 @@ pub const STORAGE: &[&str] = &[
     "send_lxmf_message",
     "send_lxmf_reply",
     "send_lxmf_with_staged_attachment",
+    "set_app_lock_biometrics",
     "set_app_lock_minutes",
     "set_app_passcode",
     "set_appearance",
@@ -119,6 +122,7 @@ pub const STORAGE: &[&str] = &[
     "set_window_decorations_setting",
     "trust_link_host",
     "unblock_contact",
+    "unlock_app",
     "untrust_link_host",
     "voice_memo_decode_stored",
     "voice_memo_inspect_stored",

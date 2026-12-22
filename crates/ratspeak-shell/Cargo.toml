@@ -11,6 +11,7 @@ publish = false
 # Tauri patches; outside the Tauri-free root workspace on purpose.
 
 [dependencies]
+base64 = "0.22"
 ratspeak-common = { path = "../ratspeak-common", version = "1.0.2" }
 ratspeak-ipc-client = { path = "../ratspeak-ipc-client", version = "1.0.2" }
 serde = { version = "1", features = ["derive"] }
@@ -26,9 +27,7 @@ jni = "0.19"
 ratspeak-vault = { path = "../ratspeak-vault", version = "1.0.2", features = ["keystore"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-block2 = "0.6"
 libc = "0.2"
-objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 ratspeak-vault = { path = "../ratspeak-vault", version = "1.0.2", features = ["keystore"] }
 zeroize = "1"
@@ -42,9 +41,15 @@ gio = "0.18"
 # StatusNotifierItem tray for both apps: reports left-clicks, and never loads libayatana-appindicator.
 tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
 
+# Face ID and Touch ID (`biometry`).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+block2 = "0.6"
+core-foundation = "0.10"
+objc2 = "0.6"
+security-framework-sys = "2.17"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
-objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSString", "NSURL", "NSUserNotification"] }
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
