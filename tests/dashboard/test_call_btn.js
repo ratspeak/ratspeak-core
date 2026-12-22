@@ -72,7 +72,8 @@ const ink = sel => {
     assert(match, sel + ' is a fixed colour under a white glyph');
     return match[1];
 };
-const contrast = css.slice(css.indexOf('@media (prefers-contrast: more) {'), css.indexOf('@media (hover: hover)'));
+const contrastAt = css.indexOf('@media (prefers-contrast: more) {');
+const contrast = css.slice(contrastAt, css.indexOf('@media (hover: hover)', contrastAt));
 for (const [sel, floor] of [['.ui-call-btn--answer', 3], ['.ui-call-btn--end', 3]]) {
     const base = ink(sel);
     assert(onWhite(base) >= floor, sel + ' white glyph ' + onWhite(base).toFixed(2) + ':1');
