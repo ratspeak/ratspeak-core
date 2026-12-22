@@ -564,6 +564,10 @@ fn build_main_window(handle: &tauri::AppHandle, settings: &StartupSettings) -> t
         }
     });
 
+    // No previous, next, and done bar above the keyboard: with a hardware keyboard, iOS lays
+    // it over the bottom of a sheet and the page is told nothing.
+    #[cfg(target_os = "ios")]
+    let window = window.with_input_accessory_view_builder(|_| None);
     let _window = window.build()?;
     #[cfg(target_os = "ios")]
     let _ = _window.with_webview(|webview| {
