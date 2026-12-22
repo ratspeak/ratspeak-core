@@ -93,7 +93,7 @@ test('only the three official servers are offered', () => {
     same(labels, ['Connect to Ruby', 'Connect to Emerald', 'Connect to Diamond']);
     assert.equal(h.calls.dialogs.length, 1, 'one kit dialog');
     assert.match(h.calls.dialogs[0].opts.head, /1 of 2/);
-    assert.match(h.calls.dialogs[0].opts.head, /Connect to the internet/);
+    assert.match(h.calls.dialogs[0].opts.head, /Connect via internet/);
     assert.match(h.calls.dialogs[0].opts.foot, /id="connect-tour-done" aria-disabled="true">Back to Ratspeak</, 'it returns where you came from: no external glyph (§15.2-3)');
     assert(h.byId['connect-tour-servers'].children.every(row => /\bui-row\b/.test(row.className)), 'servers are kit rows');
     h.tour.open();

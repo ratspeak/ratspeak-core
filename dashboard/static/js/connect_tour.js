@@ -1,4 +1,4 @@
-// Ratspeak's welcome tour, step 1 of 2: connect to the internet. Ratspeak
+// Ratspeak's welcome tour, step 1 of 2: connect via internet. Ratspeak
 // hands this step to Ratspeak Core and takes the tour back after it.
 (function() {
     'use strict';
@@ -303,7 +303,7 @@
         });
         state.dialog = RS.kit.dialog({
             head: '<div class="connect-tour-heading"><p class="ui-caption connect-tour-counter">1 of 2</p>' +
-                '<h2 class="ui-dialog-title" id="connect-tour-title" tabindex="-1">Connect to the internet</h2></div>',
+                '<h2 class="ui-dialog-title" id="connect-tour-title" tabindex="-1">Connect via internet</h2></div>',
             size: 'md',
             className: 'connect-tour',
             body: bodyHtml(),
