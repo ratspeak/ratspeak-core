@@ -22,7 +22,7 @@ body[data-host-state="version_mismatch"] .host-gate .ui-tile { --k: var(--status
 body[data-host-state="absent"][data-view="settings"] .main-content > #view-settings.active { display: block; }
 body[data-host-state="absent"][data-view="settings"] .host-gate { display: none; }
 .settings-stopped-banner { display: none; }
-body[data-host-state="absent"] .settings-stopped-banner { display: flex; margin: 0 0 16px; }
+body[data-host-state="absent"][data-host-turn-on="helps"] .settings-stopped-banner { display: flex; margin: 0 0 16px; }
 /* iOS before its first Start: the welcome and the agreement show without a host, in place of the gate. */
 body.setup-hostless .main-content > #view-setup.active { display: block; }
 body.setup-hostless[data-host-state] .host-gate { display: none; }

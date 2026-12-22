@@ -105,7 +105,7 @@ assert(css.includes('body[data-host-state="absent"][data-view="settings"] .main-
 assert(css.includes('body[data-host-state="absent"][data-view="settings"] .host-gate { display: none; }'));
 assert(!/body\[data-host-state="version_mismatch"\]\[data-view="settings"\]/.test(css),
     'an incompatible service keeps every view behind the update prompt');
-assert(/body\[data-host-state="absent"\] \.settings-stopped-banner \{ display: flex;/.test(css));
+assert(css.includes('body[data-host-state="absent"][data-host-turn-on="helps"] .settings-stopped-banner { display: flex;'));
 assert(html.includes('id="settings-row-login-item" data-shell-setting'));
 assert(html.includes('id="settings-row-close-behavior" data-shell-setting'));
 assert(/class="ui-group host-card" id="host-card"[^>]* data-shell-setting/.test(html), 'the service card stays readable while stopped');
@@ -141,5 +141,15 @@ var insideHidden = { hidden: false, parentElement: { closest: function() { retur
 assert.strictEqual(noteFor([shown]), false, 'a shown shell row earns the note');
 assert.strictEqual(noteFor([hiddenRow, insideHidden]), true, 'hidden shell rows do not');
 assert.strictEqual(noteFor([]), true);
+
+// The banner offers Turn on only where that is the answer.
+var helps = {};
+vm.runInNewContext(functionSource(host, 'hostTurnOnHelps') + functionSource(host, 'hostEncrypting') + functionSource(host, 'hostStatusModel'), helps);
+[undefined, 'stopped', 'not_added', 'storage', 'keystore_unavailable'].forEach(function(blocked) {
+    assert.strictEqual(helps.hostTurnOnHelps({ state: 'absent', blocked: blocked }), true, String(blocked));
+});
+['key_lost', 'moving', 'adopting'].forEach(function(blocked) {
+    assert.strictEqual(helps.hostTurnOnHelps({ state: 'absent', blocked: blocked }), false, blocked);
+});
 
 console.log('test_settings_while_stopped: ok');

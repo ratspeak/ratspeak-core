@@ -518,8 +518,14 @@ function syncSettingsStoppedNote() {
     note.hidden = !live;
 }
 
+// Turning on answers a network that is off, not data that is locked or moving.
+function hostTurnOnHelps(state) {
+    return !state.blocked || hostStatusModel(state).actions.indexOf('start') !== -1;
+}
+
 function renderHost() {
     document.body.dataset.hostState = hostState.state;
+    document.body.dataset.hostTurnOn = hostTurnOnHelps(hostState) ? 'helps' : '';
     renderHostCard();
     renderHostClients();
     renderHostEmptyState();
