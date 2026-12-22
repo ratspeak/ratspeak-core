@@ -27,6 +27,10 @@ const LINK_EVENTS: usize = 1024;
 /// How long a paused link keeps its connection, so a quick return costs nothing.
 pub const PAUSE_GRACE: Duration = Duration::from_secs(10);
 
+/// How long a resume has to bring the connection back: a call waits for it,
+/// and the state holds, no longer than this.
+const RETURN_WAIT: Duration = Duration::from_secs(5);
+
 /// What the UI shows. Serialized as `{state, host_version?, identity?,
 /// message?, update?}`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -119,7 +123,7 @@ struct Shared {
     app_version: String,
     token: Option<TokenProvider>,
     capabilities: Vec<String>,
-    client: Mutex<Option<Arc<HostClient>>>,
+    client: watch::Sender<Option<Arc<HostClient>>>,
     cursor: Mutex<Option<Cursor>>,
     visible: watch::Sender<bool>,
     audio_device: watch::Sender<bool>,
@@ -204,7 +208,7 @@ impl HostLink {
             app_version: app_version.into(),
             token,
             capabilities,
-            client: Mutex::new(None),
+            client: watch::channel(None).0,
             cursor: Mutex::new(None),
             visible: watch::channel(false).0,
             audio_device: watch::channel(false).0,
@@ -247,7 +251,34 @@ impl HostLink {
     }
 
     fn client(&self) -> Option<Arc<HostClient>> {
-        lock(&self.0.client).clone()
+        self.0.client.borrow().clone()
+    }
+
+    /// The connection, or the one a resume is bringing back: the state still
+    /// reads attached then, and turns if the host proves to be gone.
+    async fn returning_client(&self) -> Option<Arc<HostClient>> {
+        let mut client = self.0.client.subscribe();
+        let mut state = self.0.state.subscribe();
+        let mut paused = self.0.paused.subscribe();
+        let back = async {
+            loop {
+                if let Some(client) = client.borrow_and_update().clone() {
+                    return Some(client);
+                }
+                if *paused.borrow_and_update() || !state.borrow_and_update().is_attached() {
+                    return None;
+                }
+                let changed = tokio::select! {
+                    changed = client.changed() => changed,
+                    changed = state.changed() => changed,
+                    changed = paused.changed() => changed,
+                };
+                if changed.is_err() {
+                    return None;
+                }
+            }
+        };
+        tokio::time::timeout(RETURN_WAIT, back).await.ok().flatten()
     }
 
     /// Keep the connection through a paused window until the hold drops.
@@ -293,9 +324,11 @@ impl HostLink {
         *self.0.paused.borrow()
     }
 
+    /// Run a command. One made as the window returns waits for its connection;
+    /// with no host it is refused at once.
     pub async fn call(&self, name: &str, payload: Value) -> Result<CallReply, ErrorBody> {
         let _hold = hold(&self.0);
-        match self.client() {
+        match self.returning_client().await {
             Some(client) => client.call(name, payload).await,
             None => Err(ErrorBody::new(
                 codes::HOST_UNAVAILABLE,
@@ -382,15 +415,25 @@ async fn supervise(shared: Arc<Shared>, events: mpsc::Sender<LinkEvent>) {
             }
         }
         let token = shared.token.as_ref().and_then(|token| token());
-        let connected = HostClient::connect_declaring(
+        let connect = HostClient::connect_declaring(
             &shared.endpoint,
             shared.kind,
             &shared.app_version,
             ApiRange::CURRENT,
             token,
             &shared.capabilities,
-        )
-        .await;
+        );
+        tokio::pin!(connect);
+        let connected = tokio::select! {
+            connected = &mut connect => connected,
+            _ = tokio::time::sleep(RETURN_WAIT) => {
+                // A host that takes the connection and says nothing.
+                if shared.state.borrow().is_attached() {
+                    set_state(&shared, &events, HostState::Connecting);
+                }
+                connect.await
+            }
+        };
         note_refusal(&shared, &connected);
         let wait = match connected {
             Ok((client, incoming)) => {
@@ -510,7 +553,7 @@ async fn serve(
     if *device.borrow_and_update() {
         attach_audio(&client, true).await;
     }
-    *lock(&shared.client) = Some(Arc::clone(&client));
+    shared.client.send_replace(Some(Arc::clone(&client)));
     let state = match client.call("host_info", Value::Null).await {
         Ok(CallReply::Json(info)) => attached_state(&info, &welcome.host_version),
         _ => None,
@@ -592,7 +635,7 @@ async fn serve(
         helper.abort();
         let _ = helper.await;
     }
-    *lock(&shared.client) = None;
+    shared.client.send_replace(None);
     ended
 }
 
@@ -991,6 +1034,83 @@ mod pause_tests {
             Some(Seen::Closed),
             "no default grace"
         );
+    }
+
+    // Real time: a paused clock would run the wait out before the socket answers.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_call_made_as_the_window_returns_waits_for_its_connection() {
+        let (_root, endpoint) = setup();
+        let mut seen = fake_host(&endpoint).await;
+        let (link, _events) = HostLink::start(endpoint.clone(), ClientKind::Messenger, "test");
+        link.set_pause_grace(Duration::ZERO);
+        ready(&link).await;
+        for round in 0..20 {
+            link.pause();
+            while next(&mut seen).await != Seen::Closed {}
+            while link.client().is_some() {
+                tokio::task::yield_now().await;
+            }
+            link.resume();
+            let reply = link.call("host_info", Value::Null).await;
+            assert!(reply.is_ok(), "round {round}: {reply:?}");
+        }
+
+        // Gone for good while the window was away: refused once a connect says so.
+        link.pause();
+        while next(&mut seen).await != Seen::Closed {}
+        while link.client().is_some() {
+            tokio::task::yield_now().await;
+        }
+        let Endpoint::Socket(path) = &endpoint else {
+            unreachable!()
+        };
+        std::fs::remove_file(path).unwrap();
+        link.resume();
+        for _ in 0..2 {
+            let started = std::time::Instant::now();
+            let refused = link.call("host_info", Value::Null).await.unwrap_err();
+            assert_eq!(refused.code, codes::HOST_UNAVAILABLE);
+            assert!(
+                started.elapsed() < RETURN_WAIT / 2,
+                "{:?}",
+                started.elapsed()
+            );
+        }
+    }
+
+    // Real time, as above.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_host_that_stopped_answering_is_not_ready_until_it_does() {
+        let (_root, endpoint) = setup();
+        let mut seen = fake_host(&endpoint).await;
+        let (link, _events) = HostLink::start(endpoint.clone(), ClientKind::Messenger, "test");
+        link.set_pause_grace(Duration::ZERO);
+        ready(&link).await;
+        link.pause();
+        while next(&mut seen).await != Seen::Closed {}
+        while link.client().is_some() {
+            tokio::task::yield_now().await;
+        }
+        let Endpoint::Socket(path) = &endpoint else {
+            unreachable!()
+        };
+        std::fs::remove_file(path).unwrap();
+        let silent = tokio::net::UnixListener::bind(path).unwrap();
+        link.resume();
+        let (held, refused) = tokio::join!(silent.accept(), link.call("host_info", Value::Null));
+        assert_eq!(refused.unwrap_err().code, codes::HOST_UNAVAILABLE);
+        let mut state = link.subscribe_state();
+        while *state.borrow_and_update() != HostState::Connecting {
+            state.changed().await.expect("link alive");
+        }
+
+        std::fs::remove_file(path).unwrap();
+        let _seen = fake_host(&endpoint).await;
+        drop((held, silent));
+        ready(&link).await;
+        assert!(link.call("host_info", Value::Null).await.is_ok());
     }
 
     #[tokio::test(start_paused = true)]
