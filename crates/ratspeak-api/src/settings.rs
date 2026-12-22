@@ -49,6 +49,10 @@ crate::commands! {
     } -> BleRNodeAutoResume;
     /// Mask identities in Activity even in trace captures.
     SetActivityIdentityProtection = "set_activity_identity_protection" { enabled: bool } -> Toggled;
+    /// Whether this iPhone's key has a copy in iCloud Keychain.
+    GetKeySync = "api_key_sync" {} -> KeySync;
+    /// Keep that copy, or delete every one of this profile's.
+    SetKeySync = "set_key_sync" { enabled: bool } -> KeySync;
     /// `auto`, `on` or `off`.
     SetWindowDecorations = "set_window_decorations_setting" { mode: String } -> WindowDecorations;
     /// Hosts whose links open without a warning, oldest first.
@@ -61,6 +65,15 @@ crate::commands! {
     /// `update_last_checked` in Unix seconds, `network_ways_collapsed` a list of
     /// way ids. Anything else is refused.
     SetUiState = "set_ui_state" { key: String, value: serde_json::Value } -> crate::Ack;
+}
+
+/// `enabled` is absent where iCloud Keychain does not keep the key: anywhere
+/// but iPhone and iPad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct KeySync {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

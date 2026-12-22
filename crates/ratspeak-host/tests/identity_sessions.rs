@@ -690,6 +690,36 @@ fn an_identity_restored_without_its_key_waits_for_its_phrase() {
     );
     f.invoke("switch_identity", json!({ "hash": kay })).unwrap();
     assert_eq!(f.loaded().as_deref(), Some(kay.as_str()));
+    // Whoever typed the phrase has it; one made here is still to be saved.
+    let backup = |hash: &str| {
+        let list = f.invoke("api_list_identities", json!({})).unwrap();
+        let rows = list.as_array().unwrap().clone();
+        rows.into_iter().find(|row| row["hash"] == hash).unwrap()["backup"].clone()
+    };
+    assert_eq!(backup(&kay), "saved");
+    let made = f
+        .invoke(
+            "api_create_identity",
+            json!({ "args": { "nickname": "Lee" } }),
+        )
+        .unwrap()["hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let note = |hash: &str, state: &str| {
+        f.invoke(
+            "set_identity_backup",
+            json!({ "hash": hash, "backup": state }),
+        )
+    };
+    assert_eq!(backup(&made), "unsaved");
+    note(&made, "dismissed").unwrap();
+    assert_eq!(backup(&made), "dismissed");
+    note(&made, "saved").unwrap();
+    note(&made, "dismissed").unwrap();
+    assert_eq!(backup(&made), "saved");
+    assert!(note(&made, "unsaved").is_err());
+    assert!(note(&"0f".repeat(16), "saved").is_err());
     // Once it has its key again, it is a duplicate like any other.
     let (code, _) = f
         .invoke(

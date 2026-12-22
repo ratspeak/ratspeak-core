@@ -5,9 +5,9 @@
 //!
 //! Without this file nothing opens, so it is kept twice.
 //!
-//! On iPhone the device's secret also has a copy in iCloud Keychain
-//! ([`Keystore::synced`]), which opens a profile restored to a new phone. The
-//! owner can keep it off iCloud ([`set_synced`]).
+//! On iPhone the device's secret can also have a copy in iCloud Keychain
+//! ([`Keystore::synced`]), which opens a profile restored to a new phone. It
+//! has none until its owner asks for one ([`set_synced`]).
 
 use std::collections::BTreeMap;
 use std::io;
@@ -209,9 +209,9 @@ struct KeyFile {
     profile: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device: Option<DeviceWay>,
-    /// Its owner wants no copy of the device's secret synced.
+    /// Its owner wants a synced copy of the device's secret.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    unsynced: bool,
+    synced: bool,
     #[serde(default)]
     identities: BTreeMap<String, String>,
 }
@@ -359,7 +359,7 @@ pub fn create(app_dir: &Path, keystore: &dyn Keystore) -> Result<ProfileKey, Pro
         version: VERSION,
         profile: uuid::Uuid::new_v4().simple().to_string(),
         device: None,
-        unsynced: false,
+        synced: false,
         identities: BTreeMap::new(),
     };
     set_device(app_dir, file, &key, keystore)?;
@@ -410,15 +410,12 @@ fn open_here(
     }
 }
 
-/// See that the device's secret has its synced copy, unless its owner wants
-/// none. The profile opens without it, so a failure is only logged.
+/// See that the device's secret has its synced copy, when its owner wants one.
+/// The profile opens without it, so a failure is only logged.
 fn keep_synced(file: &KeyFile, way: &DeviceWay, secret: &[u8], keystore: &dyn Keystore) {
-    let Some(synced) = keystore.synced() else {
+    let Some(synced) = keystore.synced().filter(|_| file.synced) else {
         return;
     };
-    if file.unsynced {
-        return;
-    }
     let way = way.id();
     let kept = match synced.read(&file.profile, &way) {
         Ok(held) if *held == *secret => Ok(()),
@@ -443,8 +440,8 @@ fn forget_synced(synced: &dyn SyncedSecrets, profile: &str, way: Option<&str>) -
     }
 }
 
-/// Whether the device's secret may have a synced copy; `None` where nothing
-/// syncs one.
+/// Whether the device's secret has a synced copy; `None` where nothing syncs
+/// one.
 pub fn is_synced(app_dir: &Path, keystore: &dyn Keystore) -> Result<Option<bool>, ProfileKeyError> {
     Ok(load(app_dir)?
         .filter(|file| {
@@ -454,11 +451,11 @@ pub fn is_synced(app_dir: &Path, keystore: &dyn Keystore) -> Result<Option<bool>
                     .as_ref()
                     .is_some_and(|way| way.store == keystore.name())
         })
-        .map(|file| !file.unsynced))
+        .map(|file| file.synced))
 }
 
 /// Keep a synced copy of the device's secret, or keep none and delete every
-/// device's.
+/// device's. A failure leaves the choice as it was, to be made again.
 pub fn set_synced(
     app_dir: &Path,
     keystore: &dyn Keystore,
@@ -470,19 +467,24 @@ pub fn set_synced(
         .device
         .clone()
         .ok_or(ProfileKeyError::NotOnThisDevice)?;
+    let unavailable = |why: &str| ProfileKeyError::KeystoreUnavailable(why.into());
+    let copies = keystore
+        .synced()
+        .ok_or_else(|| unavailable("nothing syncs a key here"))?;
     let (_, secret) = open_here(&file, &way, keystore)?;
-    file.unsynced = !synced;
-    store(app_dir, &file)?;
     if synced {
-        keep_synced(&file, &way, &secret, keystore);
-    } else if let Some(copies) = keystore.synced()
-        && !forget_synced(copies, &file.profile, None)
-    {
-        return Err(ProfileKeyError::KeystoreUnavailable(
-            "a synced key was not deleted".into(),
-        ));
+        copies
+            .write(&file.profile, &way.id(), &secret)
+            .map_err(|error| unavailable(&error.to_string()))?;
+    } else if !forget_synced(copies, &file.profile, None) {
+        return Err(unavailable("a synced key was not deleted"));
     }
-    Ok(())
+    file.synced = synced;
+    let stored = store(app_dir, &file);
+    if stored.is_err() && synced {
+        forget_synced(copies, &file.profile, Some(&way.id()));
+    }
+    stored
 }
 
 /// Open the profile's key with whichever of `keystores` its file names;
@@ -831,6 +833,7 @@ mod tests {
         let cloud = std::sync::Arc::new(Cloud::default());
         let (old, old_phone) = (tempfile::tempdir().unwrap(), cloud.device());
         let key = create(old.path(), &old_phone).unwrap();
+        set_synced(old.path(), &old_phone, true).unwrap();
         assert_eq!(cloud.len(), 1);
         let first = backed_up(old.path());
 
@@ -856,7 +859,9 @@ mod tests {
     fn a_synced_key_arrives_late_or_never_and_another_owners_opens_nothing() {
         let cloud = std::sync::Arc::new(Cloud::default());
         let dir = tempfile::tempdir().unwrap();
-        create(dir.path(), &cloud.device()).unwrap();
+        let old_phone = cloud.device();
+        create(dir.path(), &old_phone).unwrap();
+        set_synced(dir.path(), &old_phone, true).unwrap();
         let restored = backed_up(dir.path());
         let empty = std::sync::Arc::new(Cloud::default());
         let phone = empty.device();
@@ -877,10 +882,19 @@ mod tests {
     }
 
     #[test]
-    fn its_owner_can_keep_a_key_off_the_cloud() {
+    fn a_key_goes_to_the_cloud_only_while_its_owner_wants_it_there() {
         let cloud = std::sync::Arc::new(Cloud::default());
         let (dir, phone) = (tempfile::tempdir().unwrap(), cloud.device());
         let key = create(dir.path(), &phone).unwrap();
+        open(dir.path(), &[&phone]).unwrap().unwrap();
+        assert_eq!(is_synced(dir.path(), &phone).unwrap(), Some(false));
+        assert_eq!(cloud.len(), 0);
+        assert!(matches!(
+            open(backed_up(dir.path()).path(), &[&cloud.device()]),
+            Err(ProfileKeyError::NotOnThisDevice)
+        ));
+
+        set_synced(dir.path(), &phone, true).unwrap();
         let other = backed_up(dir.path());
         open(other.path(), &[&cloud.device()]).unwrap().unwrap();
         assert_eq!(cloud.len(), 2);
@@ -900,6 +914,7 @@ mod tests {
         assert_eq!(cloud.len(), 1);
         let (dir, plain, _) = profile();
         assert_eq!(is_synced(dir.path(), &plain).unwrap(), None);
+        assert!(set_synced(dir.path(), &plain, true).is_err());
     }
 
     #[test]

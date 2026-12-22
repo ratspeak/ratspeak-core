@@ -567,6 +567,14 @@
         "$ref": "#/outputs/InterfacePrivateOptions"
       }
     },
+    "api_key_sync": {
+      "args": {
+        "$ref": "#/inputs/GetKeySync"
+      },
+      "reply": {
+        "$ref": "#/outputs/KeySync"
+      }
+    },
     "api_list_identities": {
       "args": {
         "$ref": "#/inputs/ListIdentities"
@@ -2102,6 +2110,14 @@
         "$ref": "#/outputs/Toggled"
       }
     },
+    "set_identity_backup": {
+      "args": {
+        "$ref": "#/inputs/SetIdentityBackup"
+      },
+      "reply": {
+        "$ref": "#/outputs/Ack"
+      }
+    },
     "set_identity_passcode": {
       "args": {
         "$ref": "#/inputs/SetIdentityPasscode"
@@ -2124,6 +2140,14 @@
       },
       "reply": {
         "$ref": "#/outputs/Ack"
+      }
+    },
+    "set_key_sync": {
+      "args": {
+        "$ref": "#/inputs/SetKeySync"
+      },
+      "reply": {
+        "$ref": "#/outputs/KeySync"
       }
     },
     "set_lxmf_keep_trying": {
@@ -3645,6 +3669,21 @@
       },
       "type": "object"
     },
+    "BackupState": {
+      "oneOf": [
+        {
+          "enum": [
+            "unsaved",
+            "saved"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "dismissed",
+          "type": "string"
+        }
+      ]
+    },
     "BeginAttachmentStage": {
       "properties": {
         "args": {
@@ -5091,6 +5130,9 @@
       "required": [
         "name"
       ],
+      "type": "object"
+    },
+    "GetKeySync": {
       "type": "object"
     },
     "GetMessageDelivery": {
@@ -7881,6 +7923,21 @@
       ],
       "type": "object"
     },
+    "SetIdentityBackup": {
+      "properties": {
+        "backup": {
+          "$ref": "#/inputs/BackupState"
+        },
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "backup"
+      ],
+      "type": "object"
+    },
     "SetIdentityPasscode": {
       "properties": {
         "args": {
@@ -7926,6 +7983,17 @@
       "type": "object"
     },
     "SetKeepTrying": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "SetKeySync": {
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -11236,6 +11304,21 @@
         "platform"
       ],
       "type": "object"
+    },
+    "BackupState": {
+      "oneOf": [
+        {
+          "enum": [
+            "unsaved",
+            "saved"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "dismissed",
+          "type": "string"
+        }
+      ]
     },
     "BlackholeEntry": {
       "properties": {
@@ -17233,6 +17316,16 @@
     },
     "IdentitySummary": {
       "properties": {
+        "backup": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/BackupState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "created_at": {
           "format": "double",
           "type": "number"
@@ -18087,6 +18180,17 @@
       "required": [
         "lxmf_keep_trying"
       ],
+      "type": "object"
+    },
+    "KeySync": {
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "LocalCommand": {

@@ -388,12 +388,17 @@
 .net-list-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 12px; }
 .net-list-foot .ui-caption { padding: 8px 0 0; }
 
+.net-backup { flex: none; align-items: center; margin: 16px 24px 0; }
+.net-backup > .ui-btn { flex: none; }
+
 /* Phone: the map is a card above Connectivity, as tall as its drawing (layoutMap sets the map's height) plus the
    strip; everything scrolls together. */
 @media (max-width: 768px) {
     .netmap { display: block; height: auto; padding: 0 16px 24px; overflow: visible; }
     /* The two filled squares sit 8 apart, so their 44 px hit areas meet without overlapping. */
     .netmap-head .ui-pane-actions { gap: 8px; }
+    .net-backup { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; margin: 12px 16px; }
+    .net-backup > .ui-btn { grid-column: 2; grid-row: 2; justify-self: start; }
     .netmap-map { flex: none; }
     .netmap.is-collapsed .netmap-hero { padding-bottom: 16px; }
     .netmap-hero { height: 68px; min-height: 0; padding: 16px 16px 0; gap: 12px; }

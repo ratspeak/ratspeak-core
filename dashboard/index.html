@@ -419,6 +419,8 @@
 
 <div class="settings-panel" id="panel-settings-privacy" role="region" aria-label="Privacy"><div class="ui-group">
     <div class="ui-prop"><span class="ui-prop-text"><span class="ui-prop-label" id="settings-activity-identity-protection-toggle-label">Protect Activity identities</span><span class="ui-prop-desc" id="settings-activity-identity-protection-toggle-desc">Hides names and addresses in Activity until you reveal them.</span></span><label class="ui-switch"><input type="checkbox" role="switch" id="settings-activity-identity-protection-toggle" aria-labelledby="settings-activity-identity-protection-toggle-label" aria-describedby="settings-activity-identity-protection-toggle-desc" checked><span class="track"></span></label></div></div>
+  <h3 class="ui-section-title" id="settings-key-sync-heading" hidden>Encryption</h3>
+  <div class="ui-group" id="settings-key-sync" hidden><div class="ui-prop"><span class="ui-prop-text"><span class="ui-prop-label" id="settings-key-sync-label">Keep the key in iCloud Keychain</span><span class="ui-prop-desc" id="settings-key-sync-desc">A new iPhone restored from a backup can open your data. Off, it needs your recovery phrase.</span></span><label class="ui-switch"><input type="checkbox" role="switch" id="settings-key-sync-toggle" aria-labelledby="settings-key-sync-label" aria-describedby="settings-key-sync-desc"><span class="track"></span></label></div></div>
   <h3 class="ui-section-title" id="privacy-blocking-heading">Blocking</h3>
   <div class="ui-group" id="ns-blocklists-row">
     <button type="button" class="ui-prop" id="ns-blocklists-btn"><span class="ui-prop-text"><span class="ui-prop-label">Shared block lists</span><span class="ui-prop-desc">Drops identities that nodes you trust have blocked, for every app on this device. Refreshed hourly.</span></span><span class="ui-prop-value" id="ns-blocklists-value">Off</span><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="9 18 15 12 9 6"/></svg></button>
@@ -620,6 +622,7 @@
 <script src="/static/js/network_view.js?v=ui-20260924-4"></script>
 <script src="/static/js/devices.js?v=ui-20260924-4"></script>
 <script src="/static/js/hosting.js?v=ui-20260924-4"></script>
+<script src="/static/js/recovery_phrase.js?v=ui-20260924-4"></script>
 <script src="/static/js/identity.js?v=ui-20260924-4"></script>
 <script src="/static/js/import_identities.js?v=ui-20260924-4"></script>
 <script src="/static/js/browser_access.js?v=ui-20260924-4"></script>

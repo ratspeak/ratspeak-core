@@ -151,6 +151,17 @@ pub fn admit_readable(app_dir: &Path) -> Result<(), ProfileKeyError> {
     Ok(())
 }
 
+/// Whether the profile's device key has a copy in iCloud Keychain; `None`
+/// where nothing syncs one.
+pub fn is_synced(app_dir: &Path) -> Result<Option<bool>, ProfileKeyError> {
+    profile_key::is_synced(app_dir, &NativeKeystore)
+}
+
+/// Keep that copy, or delete every device's.
+pub fn set_synced(app_dir: &Path, synced: bool) -> Result<(), ProfileKeyError> {
+    profile_key::set_synced(app_dir, &NativeKeystore, synced)
+}
+
 fn with_store<T>(
     dir: &Path,
     choice: KeystoreChoice,

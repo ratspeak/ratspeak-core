@@ -18,9 +18,9 @@ use ratspeak_api::interfaces::{
 };
 use ratspeak_api::settings::{
     AppSettings, AppSettingsPatch, Appearance, AutoAnnounce, BleRNodeAutoResume,
-    ConversationBackground, DeveloperMode, Haptics, IncomingLimit, KeepTrying, LockTimeout,
-    NotificationPreview, NotificationSettings, PeersSort, PublicChannelConsent, TextScale, Toggled,
-    TrustedLinkHosts, WindowDecorations,
+    ConversationBackground, DeveloperMode, Haptics, IncomingLimit, KeepTrying, KeySync,
+    LockTimeout, NotificationPreview, NotificationSettings, PeersSort, PublicChannelConsent,
+    TextScale, Toggled, TrustedLinkHosts, WindowDecorations,
 };
 #[cfg(any(
     feature = "ble",
@@ -47,6 +47,7 @@ use ratspeak_runtime::mobile_platform::NativeBleRnodeRequest;
 use ratspeak_runtime::profile::Feature;
 #[cfg(all(feature = "ble", not(target_os = "android")))]
 use ratspeak_runtime::rns::ble_rnode_startup_options;
+use ratspeak_runtime::vault::opened;
 use serde_json::Value;
 
 #[cfg(any(
@@ -1917,6 +1918,42 @@ pub async fn clear_trusted_link_hosts(
     state: State<'_, Arc<AppState>>,
 ) -> AppResult<TrustedLinkHosts> {
     save_trusted_link_hosts(&state, Vec::clear).await
+}
+
+#[ratspeak_host_macros::command(contract = ratspeak_api::settings::GetKeySync)]
+pub async fn api_key_sync(state: State<'_, Arc<AppState>>) -> AppResult<KeySync> {
+    let app_dir = state.config.data_dir.clone();
+    tokio::task::spawn_blocking(move || key_sync(&app_dir))
+        .await
+        .map_err(|_| AppError::internal("api_key_sync task panicked"))?
+}
+
+#[ratspeak_host_macros::command(contract = ratspeak_api::settings::SetKeySync)]
+pub async fn set_key_sync(state: State<'_, Arc<AppState>>, enabled: bool) -> AppResult<KeySync> {
+    let app_dir = state.config.data_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        opened::set_synced(&app_dir, enabled).map_err(|error| {
+            tracing::warn!(
+                reason = "key_sync_unchanged",
+                kind = error.kind(),
+                "iCloud Keychain"
+            );
+            AppError::service_unavailable(if enabled {
+                "iCloud Keychain didn't take the key. Try again."
+            } else {
+                "The key is still in iCloud Keychain. Try again."
+            })
+        })?;
+        key_sync(&app_dir)
+    })
+    .await
+    .map_err(|_| AppError::internal("set_key_sync task panicked"))?
+}
+
+fn key_sync(app_dir: &std::path::Path) -> AppResult<KeySync> {
+    opened::is_synced(app_dir)
+        .map(|enabled| KeySync { enabled })
+        .map_err(|error| AppError::internal(error.to_string()))
 }
 
 #[cfg(test)]

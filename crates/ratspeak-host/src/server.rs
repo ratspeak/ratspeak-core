@@ -28,6 +28,7 @@ use ratspeak_ipc::{
     negotiate, scrub,
 };
 use ratspeak_runtime::audio_device::DeviceLink;
+use ratspeak_runtime::profile::Profile;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 
@@ -927,6 +928,8 @@ const LOCK_FREE: &[&str] = &[
     "set_activity_identity_protection",
     "set_window_decorations_setting",
     "set_ui_state",
+    "api_key_sync",
+    "set_key_sync",
     // Identities. Keys and phrases still take the identity's PIN.
     "api_identity",
     "api_list_identities",
@@ -941,6 +944,7 @@ const LOCK_FREE: &[&str] = &[
     "set_identity_passcode",
     "remove_identity_passcode",
     "reveal_identity_mnemonic",
+    "set_identity_backup",
     "api_export_identity_backup_base64",
     "api_export_identity_reticulum_base64",
     "api_export_identity_reticulum_base32",
@@ -1041,8 +1045,17 @@ pub(crate) fn app_name(kind: ClientKind) -> &'static str {
     }
 }
 
-fn may_call(kind: ClientKind, name: &str) -> bool {
+/// What the messenger also calls on a host of its own, with no Ratspeak Core
+/// to show a recovery phrase.
+const EMBEDDED_MESSENGER_COMMANDS: &[&str] = &["reveal_identity_mnemonic", "set_identity_backup"];
+
+fn may_call(kind: ClientKind, profile: Profile, name: &str) -> bool {
     match kind {
+        ClientKind::Messenger
+            if profile == Profile::Embedded && EMBEDDED_MESSENGER_COMMANDS.contains(&name) =>
+        {
+            true
+        }
         ClientKind::NetworkApp | ClientKind::Cli => true,
         // A command this host lacks is answered as unknown, for the app to update.
         ClientKind::Messenger => ratspeak_api::MESSENGER_COMMANDS.contains(&name) || !answers(name),
@@ -1384,7 +1397,7 @@ async fn session(server: Arc<Server>, connection: Connection, allowed: Option<Cl
                 mut payload,
                 igen,
             } => {
-                if !may_call(kind, &name) {
+                if !may_call(kind, server.state.profile(), &name) {
                     scrub(&mut payload);
                     let refused =
                         ErrorBody::new(codes::FORBIDDEN, "Only Ratspeak Core can do that.");
@@ -1660,13 +1673,26 @@ mod tests {
     #[test]
     fn the_messenger_registers_its_alerts_but_never_reads_or_acts_on_them() {
         for name in [RegisterClientAlerts::NAME, UnregisterClientAlerts::NAME] {
-            assert!(may_call(ClientKind::Messenger, name), "{name}");
+            assert!(
+                may_call(ClientKind::Messenger, Profile::Full, name),
+                "{name}"
+            );
         }
         for name in [GetClientAlerts::NAME, ClientAlertAction::NAME] {
-            assert!(!may_call(ClientKind::Messenger, name), "{name}");
-            assert!(may_call(ClientKind::NetworkApp, name), "{name}");
+            assert!(
+                !may_call(ClientKind::Messenger, Profile::Full, name),
+                "{name}"
+            );
+            assert!(
+                may_call(ClientKind::NetworkApp, Profile::Full, name),
+                "{name}"
+            );
         }
-        assert!(may_call(ClientKind::Messenger, "no_such_command"));
+        assert!(may_call(
+            ClientKind::Messenger,
+            Profile::Full,
+            "no_such_command"
+        ));
     }
 
     #[test]
@@ -1691,9 +1717,9 @@ mod tests {
     #[test]
     fn only_the_network_app_and_the_cli_receive_secrets() {
         for kind in [ClientKind::NetworkApp, ClientKind::Cli] {
-            assert!(may_call(kind, "reveal_identity_mnemonic"));
+            assert!(may_call(kind, Profile::Full, "reveal_identity_mnemonic"));
             for name in ratspeak_runtime::browser_access::policy::ADMIN_COMMANDS {
-                assert!(may_call(kind, name), "{name}");
+                assert!(may_call(kind, Profile::Full, name), "{name}");
             }
         }
         for kind in [
@@ -1701,12 +1727,39 @@ mod tests {
             ClientKind::Browser,
             ClientKind::ThirdParty,
         ] {
-            assert!(!may_call(kind, "api_interface_private_options"));
-            assert!(may_call(kind, "api_hub_interfaces"));
+            assert!(!may_call(
+                kind,
+                Profile::Full,
+                "api_interface_private_options"
+            ));
+            assert!(may_call(kind, Profile::Full, "api_hub_interfaces"));
             for name in ratspeak_runtime::browser_access::policy::ADMIN_COMMANDS {
-                assert!(!may_call(kind, name), "{name}");
+                assert!(!may_call(kind, Profile::Full, name), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn the_messenger_shows_a_phrase_only_from_a_host_of_its_own() {
+        for name in EMBEDDED_MESSENGER_COMMANDS {
+            assert!(crate::registry::handler(name).is_some(), "{name}");
+            for profile in [Profile::Full, Profile::PacketTunnel, Profile::Offline] {
+                assert!(!may_call(ClientKind::Messenger, profile, name), "{name}");
+            }
+            assert!(may_call(ClientKind::Messenger, Profile::Embedded, name));
+        }
+        for kind in [ClientKind::Browser, ClientKind::ThirdParty] {
+            assert!(!may_call(
+                kind,
+                Profile::Embedded,
+                "reveal_identity_mnemonic"
+            ));
+        }
+        assert!(!may_call(
+            ClientKind::Messenger,
+            Profile::Embedded,
+            "api_export_identity_backup_base64"
+        ));
     }
 
     #[tokio::test]

@@ -121,6 +121,75 @@ function initActivityIdentityProtectionToggle() {
     });
 }
 
+// iPhone and iPad: whether the key that opens this device's data has a copy in iCloud Keychain.
+var _settingsKeySync = null;
+var _settingsKeySyncBusy = false;
+
+function paintKeySync() {
+    ['settings-key-sync-heading', 'settings-key-sync'].forEach(function(id) {
+        document.getElementById(id).hidden = _settingsKeySync === null;
+    });
+    _settingsSyncSwitch(document.getElementById('settings-key-sync-toggle'), _settingsKeySync === true, _settingsKeySyncBusy);
+}
+
+function adoptKeySync(reply) {
+    _settingsKeySync = reply && typeof reply.enabled === 'boolean' ? reply.enabled : null;
+    paintKeySync();
+}
+
+function setKeySync(enabled) {
+    if (_settingsKeySyncBusy) return Promise.resolve();
+    _settingsKeySyncBusy = true;
+    var before = _settingsKeySync;
+    _settingsKeySync = enabled;
+    paintKeySync();
+    return RS.invoke('set_key_sync', { enabled: enabled }).then(adoptKeySync, function(error) {
+        _settingsKeySync = before;
+        showToast((error && error.message) || 'Could not change iCloud Keychain', 'toast-error', 5000);
+    }).then(function() {
+        _settingsKeySyncBusy = false;
+        paintKeySync();
+    });
+}
+
+// Without the copy a new iPhone needs the phrase or a backup, so an unsaved one is offered first.
+function confirmKeySyncOff() {
+    var active = typeof activeIdentity === 'function' ? activeIdentity() : null;
+    var unsaved = RS.recoveryPhrase.unsaved(active);
+    var phrase = unsaved && active.has_mnemonic === true;
+    var built = RS.kit.dialog({
+        title: 'Keep the key off iCloud?',
+        body: '<p>If you replace this iPhone, only your recovery phrase or a backup file will open your data.' +
+            (unsaved ? ' You haven’t saved either yet.' : '') + '</p>',
+        foot: unsaved
+            ? '<button type="button" class="ui-btn ui-btn--primary" data-key-sync="save">' + (phrase ? 'Save recovery phrase' : 'Save a backup') + '</button>' +
+                '<button type="button" class="ui-btn ui-btn--quiet" data-key-sync="off">Turn off anyway</button>'
+            : '<button type="button" class="ui-btn ui-btn--primary" data-key-sync="off">Turn off</button>',
+        onClose: paintKeySync
+    });
+    built.dialog.addEventListener('click', function(event) {
+        var button = event.target.closest('[data-key-sync]');
+        if (!button) return;
+        built.close(null);
+        if (button.getAttribute('data-key-sync') === 'off') setKeySync(false);
+        else if (phrase) RS.recoveryPhrase.view(active);
+        else exportIdentityBackup(active.hash);
+    });
+}
+
+function initKeySync() {
+    var toggle = document.getElementById('settings-key-sync-toggle');
+    if (!toggle || !isIOS()) return;
+    toggle.addEventListener('change', function() {
+        if (toggle.checked) setKeySync(true);
+        else {
+            toggle.checked = true;
+            confirmKeySyncOff();
+        }
+    });
+    RS.invoke('api_key_sync').then(adoptKeySync, function() {});
+}
+
 // Turn off: the network stops for every app, and on the desktop this app closes
 // with it (nav.js's confirmTurnOff). Android stops its network service. With
 // the network already off, the desktop row closes the app, as the tray's does.
@@ -1635,6 +1704,7 @@ function applyAppSettingsPayload(data) {
     var androidRnodeAutoResumeToggle = document.getElementById('android-rnode-auto-resume-toggle');
     if (androidRnodeAutoResumeRow) androidRnodeAutoResumeRow.hidden = !isAndroid();
     initActivityIdentityProtectionToggle();
+    initKeySync();
     initTurnOffAction();
     RS.invoke('api_app_settings').then(applyAppSettingsPayload).catch(function() {});
     if (androidRnodeAutoResumeToggle) {

@@ -525,8 +525,8 @@ function _identityProp(label, desc, control, id) {
         '<span class="ui-prop-desc">' + desc + '</span></span>' + (control || '') + '</div>';
 }
 
-function _identitySmallBtn(label, action, quiet) {
-    return '<button type="button" class="ui-btn ui-btn--sm' + (quiet ? ' ui-btn--quiet' : '') + '" data-identity-action="' + action + '">' + label + '</button>';
+function _identitySmallBtn(label, action, kind) {
+    return '<button type="button" class="ui-btn ui-btn--sm' + (kind ? ' ' + kind : '') + '" data-identity-action="' + action + '">' + label + '</button>';
 }
 
 function _identityAutoLockLabel(seconds) {
@@ -601,8 +601,11 @@ function identityDetailHtml(ident) {
                 : _identityProp('PIN', 'Not set.', _identitySmallBtn('Set PIN', 'pin-set'))) +
             (ident.has_mnemonic
                 // Only the identity in use can show its phrase.
-                ? _identityProp('Recovery phrase', RECOVERY_PHRASE_WORDS + ' words that restore this identity on any device.' + (ident.is_active ? '' : ' Switch to it to see them.'),
-                    ident.is_active ? _identitySmallBtn('View', 'phrase') : '')
+                ? RS.recoveryPhrase.unsaved(ident)
+                    ? _identityProp('Recovery phrase', 'Not saved yet. Without it, you could lose this identity and your messages.' + (ident.is_active ? '' : ' Switch to it to save it.'),
+                        ident.is_active ? _identitySmallBtn('Save', 'phrase', 'ui-btn--primary') : '')
+                    : _identityProp('Recovery phrase', RECOVERY_PHRASE_WORDS + ' words that restore this identity on any device.' + (ident.is_active ? '' : ' Switch to it to see them.'),
+                        ident.is_active ? _identitySmallBtn('View', 'phrase') : '')
                 : _identityProp('Recovery phrase', 'This identity has no recovery phrase on this device. Export a backup instead.', '')) +
             _identityProp('Export', 'Save a backup file of your private key.', _identitySmallBtn('Export…', 'export')) +
             autoLock +
@@ -786,7 +789,7 @@ function _identityRunAction(action, trigger) {
     else if (action === 'pin-change') openSetPasscodeModal(ident, true);
     else if (action === 'pin-remove') openRemovePasscodeModal(ident);
     else if (action === 'hardware-pin') openHardwareChangePinModal(ident);
-    else if (action === 'phrase') viewRecoveryPhrase(ident);
+    else if (action === 'phrase') RS.recoveryPhrase.view(ident);
     else if (action === 'export') exportIdentityBackup(ident.hash);
     else if (action === 'autolock') openIdentityAutoLockMenu(trigger);
     else if (action === 'delete') deleteIdentityByHash(ident.hash);
@@ -881,7 +884,7 @@ function loadIdentities(retryCount) {
         // Per-section try/catch — one render failure shouldn't block others.
         try { renderIdentityPage(); }
         catch(e) { window.RS.diag('error', '[Identity] Page render error:', e); }
-
+        if (RS.networkView && typeof RS.networkView.render === 'function') RS.networkView.render();
     }).catch(function(err) {
         window.RS.diag('error', '[Identity] Failed to load identities:', err);
         if (retryCount < 3) {
@@ -947,10 +950,10 @@ function createNewIdentity() {
                 var mnemonic = data && data.mnemonic;
                 return protect.then(function() {
                     if (mnemonic) {
-                        showRecoveryPhraseBackup(mnemonic, function() {
+                        RS.recoveryPhrase.show(mnemonic, function() {
                             showToast('Identity created', 'toast-success', 3000);
                             loadIdentities();
-                        }, { passcodeProtected: !!passcode, name: nickname });
+                        }, { name: nickname, onSaved: function() { RS.recoveryPhrase.note(hash, 'saved'); } });
                     } else {
                         showToast('Identity created', 'toast-success', 3000);
                         loadIdentities();
@@ -964,104 +967,6 @@ function createNewIdentity() {
     );
     bindIdentityPasscodeOption('identity-create');
 }
-
-function recoveryPhraseWords(mnemonic) {
-    return String(mnemonic || '').trim().split(/\s+/).filter(Boolean);
-}
-
-window.recoveryPhraseWords = recoveryPhraseWords;
-
-// Recovery-phrase reveal as a standalone full-screen overlay. Software and
-// hardware setup flows share the reveal/copy/check pattern so users learn
-// one recovery ritual instead of separate backup flows.
-// The twelve words in the kit's phrase component; covered until shown when asked.
-function recoveryPhraseHtml(words, covered, id) {
-    return '<div class="ui-phrase' + (covered ? ' is-covered' : '') + '"' + (id ? ' id="' + id + '"' : '') + '><ol' + (covered ? ' aria-hidden="true"' : '') + '>' +
-        (words || []).map(function(w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('') + '</ol>' +
-        (covered ? '<button type="button" class="ui-phrase-cover">' + RS.kit.icon('lock') + 'Show the ' + RECOVERY_PHRASE_WORDS + ' words</button>' : '') + '</div>';
-}
-window.recoveryPhraseHtml = recoveryPhraseHtml;
-
-// First backup (opts.requireConfirm, the default): the phrase in full and an
-// acknowledgement. Viewing again (requireConfirm false): covered until shown.
-// opts: { name, requireConfirm, button, title }
-function showRecoveryPhraseBackup(mnemonic, onDone, opts) {
-    opts = opts || {};
-    var words = recoveryPhraseWords(mnemonic);
-    if (words.length !== RECOVERY_PHRASE_WORDS) {
-        if (typeof onDone === 'function') onDone();
-        return;
-    }
-    var name = opts.name || 'this identity';
-    var requireConfirm = opts.requireConfirm !== false;
-    var copyBtn = '<button type="button" class="ui-btn ui-btn--quiet ui-btn--sm identity-phrase-copy" id="recovery-backup-copy"' + (requireConfirm ? '' : ' hidden') + '>' + RS.kit.icon('copy') + 'Copy phrase</button>';
-    var body = requireConfirm
-        ? '<p>These ' + RECOVERY_PHRASE_WORDS + ' words are the only way back into ' + escapeHtml(name) + ' if this device is lost. Write them down in order and keep them offline.</p>' +
-            recoveryPhraseHtml(words, false) + copyBtn +
-            '<label class="ui-check-row"><input type="checkbox" id="recovery-backup-confirm"><span class="ui-check">' + RS.kit.icon('check') + '</span><span>I’ve written down the ' + RECOVERY_PHRASE_WORDS + ' words and stored them safely.</span></label>'
-        : '<p>These ' + RECOVERY_PHRASE_WORDS + ' words restore ' + escapeHtml(name) + ' on any device. Write them down in order and keep them offline.</p>' +
-            recoveryPhraseHtml(words, true, 'recovery-backup-shell') + copyBtn;
-    var done = false;
-    function finish() {
-        if (done) return;
-        done = true;
-        if (typeof onDone === 'function') onDone();
-    }
-    var built = RS.kit.dialog({
-        title: opts.title || (requireConfirm ? 'Write down your recovery phrase' : 'Recovery phrase'),
-        size: 'md',
-        locked: requireConfirm,
-        body: body,
-        foot: '<button type="button" class="ui-btn ui-btn--primary" id="recovery-backup-done"' + (requireConfirm ? ' disabled' : '') + '>' + escapeHtml(opts.button || (requireConfirm ? 'Continue' : 'Done')) + '</button>',
-        onClose: finish
-    });
-    var cover = built.q('.ui-phrase-cover');
-    var copy = built.q('#recovery-backup-copy');
-    if (cover) {
-        cover.addEventListener('click', function() {
-            var shell = built.q('#recovery-backup-shell');
-            shell.classList.remove('is-covered');
-            shell.querySelector('ol').removeAttribute('aria-hidden');
-            cover.remove();
-            copy.hidden = false;
-        });
-        cover.focus();
-    }
-    copy.addEventListener('click', function() {
-        RS.copySecret(mnemonic).then(function(ok) {
-            if (ok) showSecretCopiedToast('Recovery phrase');
-            else showToast('Could not copy the recovery phrase', 'toast-error', 2000);
-        });
-    });
-    var confirm = built.q('#recovery-backup-confirm');
-    var doneBtn = built.q('#recovery-backup-done');
-    if (confirm) confirm.addEventListener('change', function() { doneBtn.disabled = !confirm.checked; });
-    doneBtn.addEventListener('click', function() {
-        if (!doneBtn.disabled) built.close(true);
-    });
-}
-window.showRecoveryPhraseBackup = showRecoveryPhraseBackup;
-
-// Re-display the active software identity's recovery phrase, with its PIN or
-// after a confirmation. Hardware identities never reach here (no stored phrase).
-function viewRecoveryPhrase(target) {
-    if (!target || target.is_hardware) return;
-    var name = identityDisplayName(target);
-    authorizeIdentityKey(target, {
-        title: 'Show the recovery phrase?',
-        message: 'Anyone who sees these ' + RECOVERY_PHRASE_WORDS + ' words can take over ' + name + '. Check that no one can see your screen.',
-        confirmText: 'Show phrase',
-        pinLabel: name + '’s PIN',
-        pinHelp: 'This identity is locked with a PIN.'
-    }, function(auth) {
-        return RS.invoke('reveal_identity_mnemonic', { args: Object.assign({ hash: target.hash }, auth) });
-    }).then(function(data) {
-        if (data) showRecoveryPhraseBackup(data.mnemonic, null, { name: name, requireConfirm: false });
-    }).catch(function(err) {
-        showToast((err && err.message) || 'Could not reveal phrase', 'toast-error', 3000);
-    });
-}
-window.viewRecoveryPhrase = viewRecoveryPhrase;
 
 function viewActiveRecoveryPhrase() {
     var active = activeIdentity();
@@ -1077,7 +982,7 @@ function viewActiveRecoveryPhrase() {
         showPreConditionToast('No recovery phrase is available for this identity');
         return;
     }
-    viewRecoveryPhrase(active);
+    RS.recoveryPhrase.view(active);
 }
 window.viewActiveRecoveryPhrase = viewActiveRecoveryPhrase;
 
@@ -1361,7 +1266,7 @@ function exportWarningForFormat(format, targetName) {
     return 'This exports a PIN-encrypted Ratspeak identity backup for ' + targetName + '. Anyone with the file and PIN can use the identity. It includes identity metadata, but not messages or app settings.';
 }
 
-function saveIdentityExportPayload(payload) {
+function saveIdentityExportPayload(payload, hash) {
     return saveBytesToUserFile(payload.bytes, payload.fileName, payload.mimeType, payload.base64)
         .then(function(result) {
             if (result) result.label = payload.label;
@@ -1369,6 +1274,7 @@ function saveIdentityExportPayload(payload) {
         }).then(function(result) {
             if (!result) return;
             if (result.method === 'android-document' || result.status === 'saved') {
+                if (hash) RS.recoveryPhrase.note(hash, 'saved');
                 showToast((result.label || 'Identity export') + ' saved', 'toast-success', 3000);
             } else if (result.status === 'failed') {
                 showToast('Could not save ' + result.fileName, 'toast-error', 5000);
@@ -1406,7 +1312,7 @@ function openEncryptedIdentityExportModal(hash, target) {
         auth.passcode = pin;
         return exportIdentityPayload(hash, 'ratspeak', auth).then(function(payload) {
             closeIdentityModal();
-            return saveIdentityExportPayload(payload).catch(handleIdentityExportError);
+            return saveIdentityExportPayload(payload, hash).catch(handleIdentityExportError);
         }, function(err) {
             if (!identityErasedNotice(err)) fail(identityPinError(err, 'Could not export the identity'));
         });
@@ -1438,7 +1344,7 @@ function exportIdentityBackup(hash) {
         }, function(auth) { return exportIdentityPayload(hash, format, auth); });
     }).then(function(payload) {
         if (!payload) return;
-        return saveIdentityExportPayload(payload);
+        return saveIdentityExportPayload(payload, hash);
     }).catch(handleIdentityExportError);
 }
 
@@ -2187,7 +2093,7 @@ function _hwShowPuk(puk) {
 
 function _hwShowMnemonic(mnemonic) {
     _hwSetTitle('Write down your recovery phrase');
-    var words = recoveryPhraseWords(mnemonic);
+    var words = RS.recoveryPhrase.words(mnemonic);
     _hwCtx.mnemonic = mnemonic;
     _hwCtx.mnemonicWords = words;
 

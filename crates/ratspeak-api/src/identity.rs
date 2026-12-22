@@ -37,6 +37,9 @@ crate::commands! {
     RevealIdentityMnemonic = "reveal_identity_mnemonic" {
         args: RevealMnemonicArgs,
     } -> RevealedMnemonic;
+    /// Record that an identity's phrase or a backup of it was `saved`, or that
+    /// the reminder to save it was `dismissed`, which never undoes `saved`.
+    SetIdentityBackup = "set_identity_backup" { hash: String, backup: BackupState } -> Ack;
     /// A backup file sealed with `passcode`. Like every key export it takes the
     /// identity's own passcode (`identity_passcode`) when it has one, otherwise
     /// `confirmed`.
@@ -430,9 +433,23 @@ pub struct IdentitySummary {
     pub passcode_protected: bool,
     /// A recovery phrase can be shown again.
     pub has_mnemonic: bool,
+    /// Absent from hosts that keep no record of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupState>,
     /// A hardware identity's PIV serial, when its key file records one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hw_serial: Option<u64>,
+}
+
+/// Whether the owner has saved what brings an identity back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum BackupState {
+    Unsaved,
+    /// Not saved, and the owner wants no reminder.
+    Dismissed,
+    Saved,
 }
 
 /// How a locked identity is protected; `Unknown` when the host found none.
@@ -647,6 +664,7 @@ mod tests {
             is_hardware: false,
             passcode_protected: true,
             has_mnemonic: true,
+            backup: Some(BackupState::Unsaved),
             hw_serial: None,
         };
         let wire = serde_json::to_value(&summary).unwrap();
@@ -657,7 +675,7 @@ mod tests {
                 "status": "", "created_at": 1.5, "last_used": null, "is_active": 1,
                 "propagation_node": "", "propagation_enabled": 0, "propagation_mode": "auto",
                 "propagation_auto_favor_static": 1, "is_hardware": false,
-                "passcode_protected": true, "has_mnemonic": true,
+                "passcode_protected": true, "has_mnemonic": true, "backup": "unsaved",
             })
         );
         assert_eq!(

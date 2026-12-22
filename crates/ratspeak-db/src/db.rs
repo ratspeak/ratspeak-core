@@ -3644,6 +3644,11 @@ pub fn delete_identity(pool: &DbPool, hash_hex: &str, cascade: bool) -> Result<(
             params![trusted_link_hosts_key(hash_hex)],
         )
         .map_err(|e| format!("delete trusted link hosts: {e}"))?;
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![identity_backup_key(hash_hex)],
+        )
+        .map_err(|e| format!("delete identity backup record: {e}"))?;
     }
     tx.execute("DELETE FROM identities WHERE hash = ?1", params![hash_hex])
         .map_err(|e| format!("delete identity: {e}"))?;
@@ -4435,6 +4440,11 @@ pub fn clear_pending_blackhole(pool: &DbPool, dest_hash: &str, identity_id: &str
 /// Unblocks whose network lift the identity's runtime never took, because it
 /// stopped. Lifted when that identity's runtime is next up. A setting, so the
 /// schema stays as it is.
+/// Whether an identity's recovery phrase or a backup of it was saved.
+pub fn identity_backup_key(identity_id: &str) -> String {
+    format!("identity_backup:{identity_id}")
+}
+
 fn pending_network_lifts_key(identity_id: &str) -> String {
     format!("pending_network_lifts:{identity_id}")
 }
@@ -17382,7 +17392,9 @@ mod migration_tests {
             )
             .unwrap();
         }
+        set_setting(&pool, &identity_backup_key("idA"), "saved");
         delete_identity(&pool, "idA", true).unwrap();
+        assert_eq!(get_setting(&pool, &identity_backup_key("idA")), None);
         let conn = pool.get().unwrap();
         let remaining: i64 = conn
             .query_row("SELECT COUNT(*) FROM pending_blackholes", [], |row| {

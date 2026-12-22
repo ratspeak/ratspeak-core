@@ -446,6 +446,7 @@ async fn ratspeak_profile(name: &str) -> (tempfile::TempDir, String) {
         &format!("trusted_link_hosts:{hash}"),
         "[\"example.org\"]",
     );
+    ratspeak_host::db::set_setting(&state.db, &format!("identity_backup:{hash}"), "saved");
     channel_history(&state.db, &hash, 2, 1);
     let archive = root
         .path()
@@ -682,6 +683,11 @@ async fn ratspeaks_identities_join_the_networks_and_a_duplicate_merges() {
         ratspeak_host::db::get_setting(&host.state.db, &format!("trusted_link_hosts:{sam}"))
             .as_deref(),
         Some("[\"example.org\"]")
+    );
+    assert_eq!(
+        ratspeak_host::db::get_setting(&host.state.db, &format!("identity_backup:{sam}"))
+            .as_deref(),
+        Some("saved")
     );
     let held = rows(
         &host,

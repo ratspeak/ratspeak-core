@@ -6,6 +6,7 @@ var setupCreatingHere = false;
 var setupRoutedFromRatspeak = false;
 var SETUP_RECOVERY_PHRASE_WORDS = 12;
 var setupRecoveryMnemonic = '';
+var setupRecoveryIdentity = '';
 
 // Each row of a progress list shows as running at least this long before it
 // turns Done, and the list holds this long after its last Done, so work that
@@ -581,8 +582,8 @@ function runGenerateProgress(backendPromise) {
 // ---- Recovery phrase ----
 
 function setupRecoveryWords(mnemonic) {
-    if (typeof window.recoveryPhraseWords === 'function') {
-        return window.recoveryPhraseWords(mnemonic);
+    if (RS.recoveryPhrase) {
+        return RS.recoveryPhrase.words(mnemonic);
     }
     return String(mnemonic || '').trim().split(/\s+/).filter(Boolean);
 }
@@ -1411,6 +1412,7 @@ function startSetupCreate(fromEl) {
     runGenerateProgress(backendPromise)
         .then(function(data) {
             renderSetupAddress(data.lxmf_hash || data.identity_hash || '');
+            setupRecoveryIdentity = data.identity_hash || '';
             showSetupRecoveryStep(data.mnemonic || '', genStep);
         })
         .catch(function(err) {
@@ -1545,6 +1547,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (setupMnemonicContinue) {
         setupMnemonicContinue.addEventListener('click', function() {
             if (setupMnemonicContinue.disabled) return;
+            RS.recoveryPhrase.note(setupRecoveryIdentity, 'saved');
             showSetupIdentityStep(document.getElementById('setup-step-backup'));
         });
     }

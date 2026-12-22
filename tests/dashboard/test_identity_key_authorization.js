@@ -12,6 +12,7 @@ const vm = require('node:vm');
 
 const js = path.join(__dirname, '..', '..', 'dashboard', 'static', 'js');
 const identitySource = fs.readFileSync(path.join(js, 'identity.js'), 'utf8');
+const phraseSource = fs.readFileSync(path.join(js, 'recovery_phrase.js'), 'utf8');
 const stateSource = fs.readFileSync(path.join(js, 'state.js'), 'utf8');
 
 function functionSource(source, name) {
@@ -26,6 +27,7 @@ function functionSource(source, name) {
 }
 
 const HASH = 'ab'.repeat(16);
+const WORDS = 'orbit lantern maple river candle quiet harbor window silver meadow copper violet';
 
 function load({ confirm = true, protectedIdentity = false, format = 'reticulum', replies = {} } = {}) {
     const seen = { confirms: [], modals: [], closed: 0, invoked: [], shown: [], saved: [], toasts: [], alerts: [], loads: 0 };
@@ -38,7 +40,6 @@ function load({ confirm = true, protectedIdentity = false, format = 'reticulum',
     const context = {
         console,
         atob,
-        RECOVERY_PHRASE_WORDS: 12,
         document: { getElementById: field },
         rsConfirm(opts) {
             seen.confirms.push(opts);
@@ -50,7 +51,6 @@ function load({ confirm = true, protectedIdentity = false, format = 'reticulum',
         closeIdentityModal() { seen.closed++; },
         rsAlert(opts) { seen.alerts.push(opts); },
         loadIdentities() { seen.loads++; },
-        showRecoveryPhraseBackup(mnemonic) { seen.shown.push(mnemonic); },
         saveIdentityExportPayload(payload) {
             seen.saved.push(payload.label);
             return Promise.resolve();
@@ -63,15 +63,24 @@ function load({ confirm = true, protectedIdentity = false, format = 'reticulum',
         identityDisplayName: ident => ident.nickname,
         window: {},
         RS: {
+            kit: {
+                icon: () => '',
+                dialog(opts) {
+                    seen.shown.push([...opts.body.matchAll(/<li>(\w+)<\/li>/g)].map(word => word[1]).join(' '));
+                    return { q: () => ({ addEventListener() {}, focus() {} }), close() {} };
+                }
+            },
+            lockedData: { placeOverGate() {} },
             invoke(name, args) {
                 seen.invoked.push([name, JSON.parse(JSON.stringify(args))]);
                 const reply = (replies[name] || []).shift();
                 if (reply instanceof Error) return Promise.reject(reply);
-                return Promise.resolve(reply || { mnemonic: 'words', data_base64: 'AA==', backup_base64: 'AA==' });
+                return Promise.resolve(reply || { mnemonic: WORDS, data_base64: 'AA==', backup_base64: 'AA==' });
             }
         }
     };
-    vm.runInNewContext([
+    vm.createContext(context);
+    vm.runInContext([
         functionSource(stateSource, 'escapeHtml'),
         functionSource(identitySource, 'identityPinError'),
         functionSource(identitySource, 'identityErasedNotice'),
@@ -81,12 +90,12 @@ function load({ confirm = true, protectedIdentity = false, format = 'reticulum',
         functionSource(identitySource, 'backupPinFieldsHtml'),
         functionSource(identitySource, 'readBackupPin'),
         functionSource(identitySource, 'authorizeIdentityKey'),
-        functionSource(identitySource, 'viewRecoveryPhrase'),
         functionSource(identitySource, 'exportIdentityPayload'),
         functionSource(identitySource, 'exportWarningForFormat'),
         functionSource(identitySource, 'openEncryptedIdentityExportModal'),
         functionSource(identitySource, 'exportIdentityBackup')
     ].join('\n'), context, { filename: 'identity.js' });
+    vm.runInContext(phraseSource, context, { filename: 'recovery_phrase.js' });
     return { context, seen, field, target };
 }
 
@@ -145,19 +154,19 @@ const opts = { title: 'Copy Secret', message: 'A <secret>.', confirmText: 'Copy'
 
     // A recovery phrase: a confirmation without a PIN, the PIN sheet with one.
     h = load();
-    h.context.viewRecoveryPhrase(h.target);
+    h.context.RS.recoveryPhrase.view(h.target);
     await settle();
     assert.equal(h.seen.confirms.length, 1, 'an open phrase asks first');
     assert.deepEqual(h.seen.invoked, [['reveal_identity_mnemonic', { args: { hash: HASH, confirmed: true } }]]);
-    assert.deepEqual(h.seen.shown, ['words']);
+    assert.deepEqual(h.seen.shown, [WORDS]);
 
     h = load({ confirm: false });
-    h.context.viewRecoveryPhrase(h.target);
+    h.context.RS.recoveryPhrase.view(h.target);
     await settle();
     assert.deepEqual(h.seen.invoked, [], 'declining sends nothing');
 
     h = load({ protectedIdentity: true, replies: { reveal_identity_mnemonic: [unauthorized('Incorrect PIN')] } });
-    h.context.viewRecoveryPhrase(h.target);
+    h.context.RS.recoveryPhrase.view(h.target);
     await settle();
     let sheet2 = h.seen.modals[0];
     assert.equal(sheet2.title, 'Show the recovery phrase?');
@@ -172,7 +181,7 @@ const opts = { title: 'Copy Secret', message: 'A <secret>.', confirmText: 'Copy'
         { args: { hash: HASH, passcode: 'wrong pin' } },
         { args: { hash: HASH, passcode: 'right pin' } }
     ]);
-    assert.deepEqual(h.seen.shown, ['words']);
+    assert.deepEqual(h.seen.shown, [WORDS]);
 
     // The private key, each way.
     h = load({ format: 'reticulum-base32' });
@@ -249,7 +258,7 @@ const opts = { title: 'Copy Secret', message: 'A <secret>.', confirmText: 'Copy'
         protectedIdentity: true,
         replies: { reveal_identity_mnemonic: [Object.assign(unauthorized(warning), { tries_left: 1 }), erased] }
     });
-    h.context.viewRecoveryPhrase(h.target);
+    h.context.RS.recoveryPhrase.view(h.target);
     await settle();
     sheet2 = h.seen.modals[0];
     h.field('identity-key-pin').value = 'wrong pin';

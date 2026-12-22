@@ -60,11 +60,14 @@ async fn the_messenger_reaches_its_own_host_with_no_socket_and_the_profile_frees
             other => panic!("{wrong:?} admitted: {:?}", other.map(|_| ())),
         }
     }
-    let refused = messenger
-        .call("reveal_identity_mnemonic", json!({}))
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, codes::FORBIDDEN);
+    // Its own host shows it a phrase, and still no key.
+    for (name, refused) in [
+        ("reveal_identity_mnemonic", false),
+        ("api_export_identity_backup_base64", true),
+    ] {
+        let error = messenger.call(name, json!({})).await.unwrap_err();
+        assert_eq!(error.code == codes::FORBIDDEN, refused, "{name}");
+    }
     assert!(host.connect().is_ok());
     for pressure in [MemoryPressure::Critical, MemoryPressure::Normal] {
         host.memory_pressure(pressure);

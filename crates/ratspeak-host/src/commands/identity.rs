@@ -17,11 +17,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use ratspeak_api::events;
 use ratspeak_api::identity::{
-    ActiveIdentity, CreateIdentityArgs, DisplayNameArgs, DisplayNameSet, IdentityBackup,
-    IdentityImported, IdentityPreview, IdentityStatusSet, IdentitySummary, IdentitySwitchFailed,
-    IdentitySwitched, IdentitySwitching, ImportIdentityArgs, LockKind, LxmfIdentity, ProfileSaved,
-    RemovePasscodeArgs, ReticulumIdentityExport, RevealMnemonicArgs, RevealedMnemonic,
-    SetPasscodeArgs, UnlockFailure, UnlockOutcome,
+    ActiveIdentity, BackupState, CreateIdentityArgs, DisplayNameArgs, DisplayNameSet,
+    IdentityBackup, IdentityImported, IdentityPreview, IdentityStatusSet, IdentitySummary,
+    IdentitySwitchFailed, IdentitySwitched, IdentitySwitching, ImportIdentityArgs, LockKind,
+    LxmfIdentity, ProfileSaved, RemovePasscodeArgs, ReticulumIdentityExport, RevealMnemonicArgs,
+    RevealedMnemonic, SetPasscodeArgs, UnlockFailure, UnlockOutcome,
 };
 use ratspeak_api::{Ack, Secret};
 use rns_identity::destination::Destination;
@@ -214,18 +214,23 @@ pub async fn api_identity(state: State<'_, Arc<AppState>>) -> AppResult<ActiveId
 pub async fn api_list_identities(
     state: State<'_, Arc<AppState>>,
 ) -> AppResult<Vec<IdentitySummary>> {
-    let identities = db::spawn_db(state.db.clone(), |p| db::get_all_identities(&p))
-        .await
-        .unwrap_or_else(|_| {
-            tracing::error!(reason = "task_panicked", "list_identities db task panicked");
-            Default::default()
-        });
+    let identities = db::spawn_db(state.db.clone(), |p| {
+        db::get_all_identities(&p)
+            .into_iter()
+            .map(|record| (stored_backup(&p, &record.hash), record))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_else(|_| {
+        tracing::error!(reason = "task_panicked", "list_identities db task panicked");
+        Default::default()
+    });
     // Tag each row hardware-backed if its on-disk artifact is a `.hwid`, and
     // expose its PIV serial so the UI can badge it / detect an absent key.
     let dir = state.config.data_dir.join("identities");
     Ok(identities
         .into_iter()
-        .map(|record| {
+        .map(|(backup, record)| {
             let id_dir = dir.join(&record.hash);
             let hwid_path = id_dir.join("identity.hwid");
             let is_hardware = hwid_path.exists();
@@ -236,10 +241,69 @@ pub async fn api_list_identities(
                 passcode_protected: id_dir.join("identity.enc").exists(),
                 // Does it have a recovery phrase we can re-display (sidecar or sealed)?
                 has_mnemonic: ratspeak_runtime::vault::has_stored_mnemonic(&id_dir),
+                backup: Some(backup),
                 record,
             }
         })
         .collect())
+}
+
+fn stored_backup(pool: &db::DbPool, hash: &str) -> BackupState {
+    match db::get_setting(pool, &db::identity_backup_key(hash)).as_deref() {
+        Some("saved") => BackupState::Saved,
+        Some("dismissed") => BackupState::Dismissed,
+        _ => BackupState::Unsaved,
+    }
+}
+
+fn store_backup(pool: &db::DbPool, hash: &str, state: BackupState) -> AppResult<()> {
+    let value = match state {
+        BackupState::Saved => "saved",
+        BackupState::Dismissed if stored_backup(pool, hash) == BackupState::Saved => return Ok(()),
+        BackupState::Dismissed => "dismissed",
+        BackupState::Unsaved => return Err(AppError::bad_request("Invalid backup state")),
+    };
+    db::try_set_setting(pool, &db::identity_backup_key(hash), value).map_err(AppError::internal)
+}
+
+#[ratspeak_host_macros::command(contract = ratspeak_api::identity::SetIdentityBackup)]
+pub async fn set_identity_backup(
+    state: State<'_, Arc<AppState>>,
+    hash: String,
+    backup: BackupState,
+) -> AppResult<Ack> {
+    if !validate_hex(&hash, 16, 128) {
+        return Err(AppError::bad_request("Invalid hash"));
+    }
+    db::spawn_db(state.db.clone(), move |p| {
+        if db::get_identity(&p, &hash).is_none() {
+            return Err(AppError::not_found("Identity not found"));
+        }
+        store_backup(&p, &hash, backup)
+    })
+    .await
+    .map_err(|_| AppError::internal("set_identity_backup db task panicked"))??;
+    Ok(Ack { ok: true })
+}
+
+/// Whoever brought an identity here has what brings it back.
+async fn brought(
+    state: &AppState,
+    imported: AppResult<IdentityImported>,
+) -> AppResult<IdentityImported> {
+    let imported = imported?;
+    let hash = imported.hash.clone();
+    let noted = db::spawn_db(state.db.clone(), move |p| {
+        store_backup(&p, &hash, BackupState::Saved)
+    })
+    .await;
+    if !matches!(noted, Ok(Ok(()))) {
+        tracing::warn!(
+            reason = "backup_not_noted",
+            "an imported identity will be asked about"
+        );
+    }
+    Ok(imported)
 }
 
 #[ratspeak_host_macros::command(contract = ratspeak_api::identity::CreateIdentity)]
@@ -292,7 +356,7 @@ pub async fn restore_seed_identity(
     let phrase = Secret::new(args.phrase.expose().trim());
     let key = ratspeak_runtime::derive_identity_key_from_phrase(phrase.expose())
         .map_err(AppError::bad_request)?;
-    import_identity_request(
+    let imported = import_identity_request(
         Arc::clone(&state),
         key,
         args.nickname,
@@ -300,7 +364,8 @@ pub async fn restore_seed_identity(
         Some(phrase),
         request_fence,
     )
-    .await
+    .await;
+    brought(&state, imported).await
 }
 
 /// Add or change a passcode on a software identity (at-rest encryption). The
@@ -850,7 +915,7 @@ async fn import_identity_shared_with_passcode(
     passcode: Option<Secret>,
 ) -> AppResult<IdentityImported> {
     let request_fence = state.activity_request_fence();
-    import_identity_request(
+    let imported = import_identity_request(
         Arc::clone(&state),
         key_bytes,
         nickname,
@@ -858,7 +923,8 @@ async fn import_identity_shared_with_passcode(
         None,
         request_fence,
     )
-    .await
+    .await;
+    brought(&state, imported).await
 }
 
 async fn import_identity_request(

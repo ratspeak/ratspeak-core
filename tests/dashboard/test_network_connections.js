@@ -380,6 +380,36 @@ test('Local Network with none set up: the switch stays on while its setup is ope
     assert.equal(p.calls.some(c => c[0] === 'disable_auto_interface'), false, 'nothing to turn off');
 });
 
+test('the reminder to save a phrase stays until it is saved or closed', () => {
+    const p = page();
+    const noted = [], viewed = [], exported = [];
+    let ident = { hash: 'a1', display_name: 'Rat <One>', has_mnemonic: true, backup: 'unsaved' };
+    p.context.activeIdentity = () => ident;
+    p.context.activeIdentityHash = 'a1';
+    p.context.identityDisplayName = i => i.display_name;
+    p.context.exportIdentityBackup = hash => exported.push(hash);
+    p.context.RS.recoveryPhrase = { note: (hash, backup) => noted.push([hash, backup]), view: i => viewed.push(i.hash) };
+    const press = act => p.root.listeners.click({
+        target: { closest: sel => (sel === '[data-act]' ? { tagName: 'BUTTON', getAttribute: name => (name === 'data-act' ? act : null) } : null) }
+    });
+    p.NV.render();
+    assert.ok(p.html().includes('<b>Save your recovery phrase.</b> Without it, you could lose Rat &lt;One&gt; and your messages.'));
+    assert.ok(/data-act="backup-dismiss" aria-label="Dismiss"/.test(p.html()));
+    press('backup-save');
+    press('backup-dismiss');
+    assert.deepEqual([viewed, noted], [['a1'], [['a1', 'dismissed']]]);
+    ident = Object.assign({}, ident, { has_mnemonic: false });
+    p.NV.render();
+    assert.ok(p.html().includes('<b>Save a backup.</b>'));
+    press('backup-save');
+    assert.deepEqual(exported, ['a1']);
+    for (const quiet of [{ backup: 'dismissed' }, { backup: 'saved' }, { backup: undefined }, { backup: 'unsaved', is_hardware: true }]) {
+        ident = Object.assign({ hash: 'a1', display_name: 'Rat', has_mnemonic: true }, quiet);
+        p.NV.render();
+        assert.ok(!p.html().includes('net-backup'), JSON.stringify(quiet));
+    }
+});
+
 (async () => {
     let failures = 0;
     for (const { name, f } of tests) {

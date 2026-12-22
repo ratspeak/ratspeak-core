@@ -49,7 +49,8 @@ pub const RECEIPT: &str = ".handover-received";
 /// Written in the stage by a network host that cannot take it, for Ratspeak's gate.
 const REFUSED: &str = ".refused";
 /// Settings an identity keeps under its own key.
-const IDENTITY_SETTINGS: [&str; 3] = [
+const IDENTITY_SETTINGS: [&str; 4] = [
+    "identity_backup:",
     "trusted_link_hosts:",
     "used_propagation_nodes:",
     "pending_network_lifts:",

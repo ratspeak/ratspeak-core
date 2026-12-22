@@ -349,6 +349,16 @@
         var n = M.life.paused_count || 0;
         return '<div class="ui-notice ui-notice--warning" role="status">' + icon('pause') + '<div class="ui-notice-body">' + (n === 1 ? '1 connection' : n + ' connections') + ' paused.</div></div>';
     }
+    // Until the phrase or a backup is saved, or the reminder is closed.
+    function backupNotice() {
+        var ident = typeof activeIdentity === 'function' ? activeIdentity() : null;
+        if (!ident || ident.backup !== 'unsaved' || ident.is_hardware) return '';
+        var phrase = ident.has_mnemonic === true;
+        return '<div class="ui-notice ui-notice--warning net-backup" role="status">' + icon('key') + '<div class="ui-notice-body"><b>' +
+            (phrase ? 'Save your recovery phrase.' : 'Save a backup.') + '</b> Without it, you could lose ' + esc(identityDisplayName(ident)) + ' and your messages.</div>' +
+            '<button type="button" class="ui-btn ui-btn--sm" data-act="backup-save">' + (phrase ? 'Save phrase' : 'Save backup') + '</button>' +
+            '<button type="button" class="ui-icon-btn ui-icon-btn--sm" data-act="backup-dismiss" aria-label="Dismiss" title="Dismiss">' + icon('x') + '</button></div>';
+    }
     function deviceWay(M, kind, title) {
         var lst = byKind(M, kind), act = lst.filter(function(c) { return c.status !== 'off'; });
         var n = act.length, up = act.filter(function(c) { return c.status === 'up'; });
@@ -577,9 +587,9 @@
     }
     function view(M) {
         var body = '<div class="netmap' + (NV.mapCollapsed ? ' is-collapsed' : '') + '">' + stage(M) + inspector(M) + '</div>';
-        if (!M.phone) return body;
+        if (!M.phone) return backupNotice() + body;
         return '<header class="ui-pane-head netmap-head"><h1 class="ui-pane-title">Network</h1><div class="ui-pane-actions">' + heroActions(M) + '</div></header>' +
-            '<div class="netmap-scroll ui-scroll" id="netmap-scroll">' + body + '</div>';
+            '<div class="netmap-scroll ui-scroll" id="netmap-scroll">' + backupNotice() + body + '</div>';
     }
 
     // ------------------------------------------------------------------ the map
@@ -831,7 +841,7 @@
     function signature(M) {
         return JSON.stringify([M.phone, M.conns.map(function(c) { return [c.id, c.status, c.name, c.health, c.note, c.startup, c.peers, c.clients, c.batt ? [c.batt.glyph, c.batt.tone] : 0]; }), M.pausedAll, M.life.paused_count, M.ble.on, M.ble.starting, M.ble.state, M.ble.permission,
             M.ble.duration, Math.ceil((M.ble.expiresAt * 1000 - Date.now()) / MIN), M.disc.on, M.disc.busy, M.disc.entries.length, M.disc.settings.autojoin, NV.sel, NV.view, NV.dfilter, NV.older,
-            NV.moreOpen, NV.joinOpen, NV.mapCollapsed, NV.announcing, NV.setupFor, NV.internetOpen, NV.waysCollapsed.join(), NV.connectedOnce, live(M).length > 0, RS.devices ? RS.devices.signature() : '', typeof _privateIfacLoads !== 'undefined' ? _privateIfacLoads : 0, M.disc.entries.map(function(e) { return [e.id, e.joined, e.added, e.status]; })]);
+            NV.moreOpen, NV.joinOpen, NV.mapCollapsed, NV.announcing, NV.setupFor, NV.internetOpen, NV.waysCollapsed.join(), NV.connectedOnce, live(M).length > 0, RS.devices ? RS.devices.signature() : '', typeof _privateIfacLoads !== 'undefined' ? _privateIfacLoads : 0, M.disc.entries.map(function(e) { return [e.id, e.joined, e.added, e.status]; }), backupNotice()]);
     }
     function render(force) {
         root = root || document.getElementById('network-root');
@@ -1370,6 +1380,13 @@
                 if (typeof announceStampWorking === 'function' && announceStampWorking()) { NV.awaitingAnnounce = true; return; }
                 showAnnounced(Date.now());
                 return;
+            case 'backup-save': {
+                var ident = activeIdentity();
+                if (ident && ident.has_mnemonic) RS.recoveryPhrase.view(ident);
+                else if (ident) exportIdentityBackup(ident.hash);
+                return;
+            }
+            case 'backup-dismiss': RS.recoveryPhrase.note(activeIdentityHash, 'dismissed'); return;
             case 'map-toggle': setMapCollapsed(!NV.mapCollapsed); return;
             case 'way-fold': foldWay(id); return;
             case 'add-radio': if (typeof openRnodeModal === 'function') openRnodeModal('ble'); return;

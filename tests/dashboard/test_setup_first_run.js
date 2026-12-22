@@ -16,7 +16,8 @@ const read = file => fs.readFileSync(path.join(dashboard, file), 'utf8');
 const index = read('index.html');
 const indexBody = /<body[^>]*>([^]*)<\/body>/.exec(index)[1].replace(/<script[^]*?<\/script>/g, '');
 const bodyClass = /<body class="([^"]*)"/.exec(index)[1];
-const sources = [['ui_kit.js', read('static/js/ui_kit.js')], ['setup.js', read('static/js/setup.js')],
+const sources = [['ui_kit.js', read('static/js/ui_kit.js')], ['locked_data.js', read('static/js/locked_data.js')],
+    ['recovery_phrase.js', read('static/js/recovery_phrase.js')], ['setup.js', read('static/js/setup.js')],
     ['legal_documents.js', read('static/js/legal_documents.js')], ['host.js', read('static/js/host.js')]];
 
 const tests = [];
@@ -183,6 +184,7 @@ async function boot(w) {
         isAndroid: () => w.android,
         escapeHtml: text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
         showToast() {},
+        loadIdentities() {},
         rsConfirm: options => { w.confirms.push(options); return Promise.resolve(w.confirmAnswer); },
         toastErrorCopy: (error, fallback) => fallback,
         RATSPEAK_DOWNLOAD_URL: 'https://ratspeak.org/download',
