@@ -727,16 +727,37 @@ pub async fn host_recover(
     #[cfg(any(target_os = "android", target_os = "ios"))]
     ratspeak_shell::recovery::recover(shell.data_root(), secret, pin).await?;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        let binary = match launch_plan().await? {
-            Launch::Agent(helper) | Launch::Helper(helper) => {
-                helper.join("Contents/MacOS").join(BINARY)
-            }
-            Launch::Binary(binary) => binary,
-        };
-        ratspeak_shell::recovery::recover(&binary, shell.data_root(), secret, pin).await?;
-    }
-    host_restart(shell).await
+    ratspeak_shell::recovery::recover(&host_binary().await?, shell.data_root(), secret, pin)
+        .await?;
+    serve_opened(shell).await
+}
+
+/// Delete the encrypted profile nothing here opens, then start a host, which
+/// begins a new one.
+#[tauri::command]
+pub async fn host_start_over(shell: State<'_, Shell>) -> Result<Value, ShellError> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ratspeak_shell::recovery::start_over(shell.data_root()).await?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    ratspeak_shell::recovery::start_over(&host_binary().await?, shell.data_root()).await?;
+    serve_opened(shell).await
+}
+
+/// The page stops saying the data is locked at once, not at the next look.
+async fn serve_opened(shell: State<'_, Shell>) -> Result<Value, ShellError> {
+    let done = host_restart(shell.clone()).await;
+    shell.set_blocked(None);
+    done
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn host_binary() -> Result<PathBuf, ShellError> {
+    Ok(match launch_plan().await? {
+        Launch::Agent(helper) | Launch::Helper(helper) => {
+            helper.join("Contents/MacOS").join(BINARY)
+        }
+        Launch::Binary(binary) => binary,
+    })
 }
 
 /// Whichever host serves stops first, even one launchd did not start, and the

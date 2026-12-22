@@ -660,6 +660,13 @@ impl Host {
         // Storage init takes the same lock again; the record says it is this host's.
         ratspeak_runtime::owner_lock::acquire_owner_lock(&data_root)?;
         let _ = ratspeak_ipc::owner::remove_failure(&data_root);
+        if let Err(error) = crate::recovery::delete_abandoned(&data_root) {
+            tracing::warn!(
+                reason = "abandoned_profile_left",
+                kind = ?error.kind(),
+                "a deleted profile is not gone yet; the next start tries again"
+            );
+        }
         let mut note = OwnerNote::new(&data_root, &host_version);
         let version = host_version.clone();
         let mut stage = "start";
@@ -940,6 +947,15 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starting_over_moves_every_entry_of_a_profile() {
+        let mut here = PROFILE_ENTRIES;
+        let mut there = crate::recovery::PROFILE_ENTRIES;
+        here.sort_unstable();
+        there.sort_unstable();
+        assert_eq!(here, there);
+    }
 
     #[test]
     fn a_detail_names_folders_but_no_attachment_location_or_full_hash() {

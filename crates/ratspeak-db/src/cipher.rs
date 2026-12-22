@@ -8,10 +8,11 @@
 //! Every connection takes the key from the profile's own
 //! ([`ratspeak_vault::opened`]).
 
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 
 use ratspeak_vault::opened;
+pub use ratspeak_vault::opened::is_encrypted;
 use ratspeak_vault::profile_key::{ProfileKey, ProfileKeyError};
 use rusqlite::{Connection, OpenFlags, ffi};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -20,10 +21,6 @@ use crate::adoption::{free_space, sync_dir, sync_file};
 use crate::db;
 
 const HEADER_LEN: usize = 32;
-/// Where SQLite's header says how much of each page it leaves alone:
-/// SQLCipher's IV and HMAC-SHA512.
-const RESERVED_AT: usize = 20;
-const CIPHER_RESERVED: u8 = 16 + 64;
 const SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 const STAGED: &str = "ratspeak.db.encrypting";
 
@@ -90,24 +87,6 @@ fn readable_header(conn: &Connection) -> rusqlite::Result<()> {
 impl std::fmt::Debug for DbKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("DbKey(..)")
-    }
-}
-
-/// Whether the file at `path` is an encrypted database; `None` when there is
-/// no database there yet.
-pub fn is_encrypted(path: &Path) -> io::Result<Option<bool>> {
-    let mut header = [0; HEADER_LEN];
-    match std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
-        Ok(()) => Ok(Some(header[RESERVED_AT] == CIPHER_RESERVED)),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(error),
     }
 }
 

@@ -489,6 +489,13 @@ fn watch_owner_lock(app: AppHandle) {
                     shell.link.reconnect_now();
                 }
                 shell.set_blocked(blocked);
+                if shell.watch == IosWatch::Tunnel
+                    && blocked == Some(Blocked::KeyLost)
+                    && shell.link.is_visible()
+                    && recovery::key_arrived(&shell.data_root).await
+                {
+                    ios_host::restart();
+                }
             }
             #[cfg(not(target_os = "ios"))]
             check_owner_lock(&shell, attached, &mut held_before);

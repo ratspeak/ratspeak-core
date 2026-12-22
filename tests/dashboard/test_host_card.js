@@ -73,6 +73,8 @@ function loadHost(responses) {
         'host-empty-title': element(),
         'host-empty-desc': element(),
         'host-empty-action': element('start'),
+        'host-empty-secondary': element(),
+        'host-empty-link': element(),
         'hw-unlock-overlay': Object.assign(element(), {
             removed: false,
             remove: function() { this.removed = true; delete elements['hw-unlock-overlay']; }
@@ -90,7 +92,8 @@ function loadHost(responses) {
         unlocks: [],
         opened: [],
         timers: [],
-        reloads: 0
+        reloads: 0,
+        recoveries: []
     };
     var RS = {
         invoke: function(name) {
@@ -106,8 +109,15 @@ function loadHost(responses) {
         openExternalUrl: function(url) {
             harness.opened.push(url);
             return Promise.resolve(true);
+        },
+        lockedData: {
+            lockedCopy: function() { return { title: 'Locked', body: 'No key.', primary: 'Phrase', secondary: 'Backup', third: 'Over' }; },
+            keystoreCopy: function(app) { return { title: 'Not opened', body: app, primary: 'Try again' }; }
         }
     };
+    ['enterPhrase', 'useBackup', 'startOver'].forEach(function(way) {
+        RS.lockedData[way] = function(done) { harness.recoveries.push([way, done]); };
+    });
     var context = {
         RS: RS,
         window: { RS: RS, location: { reload: function() { harness.reloads++; } } },
@@ -188,6 +198,29 @@ async function main() {
     assert.deepStrictEqual([IN_TRAY.action, IN_TRAY.description],
         ['', 'Quit it to continue. It may still be running in the tray: choose Quit Ratspeak from its icon.'],
         'where the old app cannot be asked to quit, the line says where to quit it');
+    // Encrypted, and this device has no key: three ways on, and nothing that turns it on.
+    var LOCKED = c.normalizeHostState({ state: 'absent', blocked: 'key_lost' });
+    assert.deepStrictEqual(plain(c.hostStatusModel(LOCKED, null)),
+        { tone: 'warning', meta: 'Your data is locked', actions: [], locked: false });
+    assert.deepStrictEqual(plain(c.hostEmptyStateModel(LOCKED)), {
+        title: 'Locked', description: 'No key.', action: 'enter_phrase', label: 'Phrase',
+        secondary: 'use_backup', secondaryLabel: 'Backup', link: 'start_over', linkLabel: 'Over'
+    });
+    var KEYSTORE = c.normalizeHostState({ state: 'absent', blocked: 'keystore_unavailable' });
+    assert.deepStrictEqual(plain(c.hostEmptyStateModel(KEYSTORE)),
+        { title: 'Not opened', description: 'Ratspeak Core', action: 'start', label: 'Try again' });
+    var lost = loadHost({ host_state: Promise.resolve({ state: 'absent', blocked: 'key_lost' }), host_clients: never });
+    await flush();
+    assert.strictEqual(lost.elements['host-empty-link'].hidden, false);
+    ['host-empty-action', 'host-empty-secondary', 'host-empty-link'].forEach(function(id) { lost.click(lost.elements[id]); });
+    assert.deepStrictEqual(lost.recoveries.map(function(entry) { return entry[0]; }), ['enterPhrase', 'useBackup', 'startOver']);
+    // Opened: it is on its way until the host serves, and then the views read it.
+    lost.responses.host_state = Promise.resolve({ state: 'absent' });
+    lost.recoveries[0][1]();
+    await flush();
+    assert.deepStrictEqual([lost.elements['host-empty-action'].textContent, lost.elements['host-empty-link'].hidden], ['Turning on…', true]);
+    lost.listeners.host_state(READY);
+    assert.strictEqual(lost.reloads, 1);
     // d-adopting: the one-time update's steps, done up to the current stage.
     var ADOPTING = c.normalizeHostState({ state: 'absent', blocked: 'adopting', adopting: { stage: 'update', bytes: 48 * 1024 * 1024 } });
     assert.deepStrictEqual(plain(c.hostStatusModel(ADOPTING, null)),

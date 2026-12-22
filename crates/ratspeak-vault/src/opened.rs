@@ -3,7 +3,7 @@
 //! one's, and the host's all find it the same way.
 
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -32,6 +32,29 @@ impl KeystoreChoice {
         } else {
             Self::Native
         }
+    }
+}
+
+/// Where SQLite's header says how much of each page it leaves alone:
+/// SQLCipher's IV and HMAC-SHA512.
+const RESERVED_AT: usize = 20;
+const CIPHER_RESERVED: u8 = 16 + 64;
+
+/// Whether the file at `path` is an encrypted database; `None` when there is
+/// no database there yet.
+pub fn is_encrypted(path: &Path) -> io::Result<Option<bool>> {
+    let mut header = [0; 32];
+    match std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
+        Ok(()) => Ok(Some(header[RESERVED_AT] == CIPHER_RESERVED)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 

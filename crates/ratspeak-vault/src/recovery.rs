@@ -16,6 +16,18 @@ use crate::profile_key::{self, ProfileKeyError};
 /// `ratspeak_runtime::owner_lock`'s, which every host holds.
 const OWNER_LOCK_FILE: &str = ".ratspeak-host.lock";
 
+/// What a host keeps at the top of its data root
+/// (`ratspeak_host::host::PROFILE_ENTRIES`). The profile itself goes last:
+/// without its markers it still reads as one.
+pub const PROFILE_ENTRIES: [&str; 4] = [
+    "browser-access",
+    ".ratspeak-namespace-witness",
+    ".ratspeak-namespace-ready",
+    ".ratspeak",
+];
+/// A profile left behind by [`start_over`] until it is deleted.
+const ABANDONED: &str = ".ratspeak-abandoned";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RecoverError {
     #[error("not a recovery phrase or an identity's key")]
@@ -92,6 +104,65 @@ pub fn recover(
     Ok(())
 }
 
+/// Whether the profile at `data_root` opens by now: iCloud Keychain can bring
+/// its key after the app. False while a host serves it.
+pub fn opens(data_root: &Path) -> bool {
+    let Ok(_owner) = own(data_root) else {
+        return false;
+    };
+    matches!(opened::key(&data_root.join(".ratspeak")), Ok(Some(_)))
+}
+
+/// Delete the profile at `data_root`, which nothing here opens, so the next
+/// host begins a new one. One that opens after all is kept, and that host
+/// serves it. Its synced keys stay: another device may still use them.
+pub fn start_over(data_root: &Path) -> Result<(), RecoverError> {
+    let owner = own(data_root)?;
+    let app_dir = data_root.join(".ratspeak");
+    match opened::key(&app_dir) {
+        Ok(Some(_)) => return Ok(()),
+        Err(ProfileKeyError::NotOnThisDevice | ProfileKeyError::Damaged(_)) => {}
+        Ok(None)
+            if matches!(
+                opened::is_encrypted(&app_dir.join("ratspeak.db")),
+                Ok(Some(true))
+            ) => {}
+        Ok(None) => return Err(RecoverError::Failed),
+        Err(error) => return Err(error.into()),
+    }
+    let abandoned = data_root.join(ABANDONED);
+    delete_abandoned(data_root)
+        .and_then(|()| std::fs::create_dir(&abandoned))
+        .map_err(|_| RecoverError::Failed)?;
+    for entry in PROFILE_ENTRIES {
+        match std::fs::rename(data_root.join(entry), abandoned.join(entry)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(RecoverError::Failed);
+            }
+            _ => {}
+        }
+    }
+    opened::forget(&app_dir);
+    // iOS ends a suspended app that holds a lock, and deleting can take a while.
+    drop(owner);
+    if let Err(error) = delete_abandoned(data_root) {
+        tracing::warn!(
+            reason = "abandoned_profile_left",
+            kind = ?error.kind(),
+            "a deleted profile is not gone yet; the next start tries again"
+        );
+    }
+    Ok(())
+}
+
+/// Finish what [`start_over`] was stopped in.
+pub fn delete_abandoned(data_root: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(data_root.join(ABANDONED)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// The profile's owner lock, through a handle of its own, so a host in this
 /// process is refused like any other.
 fn own(data_root: &Path) -> Result<File, RecoverError> {
@@ -155,9 +226,8 @@ mod tests {
 
     /// Whether this device opens it by itself.
     fn opens(root: &Path) -> bool {
-        let app_dir = root.join(".ratspeak");
-        opened::forget(&app_dir);
-        matches!(opened::key(&app_dir), Ok(Some(_)))
+        opened::forget(&root.join(".ratspeak"));
+        super::opens(root)
     }
 
     fn try_with(root: &Path, secret: &str) -> Result<(), RecoverError> {
@@ -191,6 +261,67 @@ mod tests {
         let key = key_from_phrase(PHRASE).unwrap();
         try_with(root.path(), &hex::encode(&key[..])).unwrap();
         assert!(opens(root.path()));
+    }
+
+    fn names(root: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn starting_over_deletes_only_a_profile_nothing_opens() {
+        let root = lost_profile();
+        let keep = [".ratspeak-host.lock", ".ratspeak-host.off"];
+        std::fs::write(root.path().join(keep[1]), "").unwrap();
+        for entry in &PROFILE_ENTRIES[..3] {
+            std::fs::write(root.path().join(entry), "").unwrap();
+        }
+        // One that opens is kept whole.
+        try_with(root.path(), PHRASE).unwrap();
+        let before = names(root.path());
+        start_over(root.path()).unwrap();
+        assert_eq!(names(root.path()), before);
+        assert!(opens(root.path()));
+
+        let app_dir = root.path().join(".ratspeak");
+        std::fs::remove_file(app_dir.join("device.key")).unwrap();
+        opened::forget(&app_dir);
+        // One a host serves too.
+        let lock = File::create(root.path().join(keep[0])).unwrap();
+        rns_identity::persistence::try_lock_exclusive(&lock).unwrap();
+        assert_eq!(start_over(root.path()), Err(RecoverError::Busy));
+        drop(lock);
+        assert_eq!(names(root.path()), before);
+
+        // What an earlier try left goes as well.
+        std::fs::create_dir_all(root.path().join(ABANDONED).join(".ratspeak")).unwrap();
+        start_over(root.path()).unwrap();
+        assert_eq!(names(root.path()), keep);
+        // A new profile begins there.
+        std::fs::create_dir(&app_dir).unwrap();
+        opened::key_or_new(&app_dir, KeystoreChoice::File).unwrap();
+        assert!(opens(root.path()));
+    }
+
+    #[test]
+    fn starting_over_leaves_a_plain_profile_and_an_empty_folder() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(start_over(root.path()), Err(RecoverError::Failed));
+        let database = root.path().join(".ratspeak/ratspeak.db");
+        std::fs::create_dir(database.parent().unwrap()).unwrap();
+        let mut header = [0; 100];
+        std::fs::write(&database, header).unwrap();
+        assert_eq!(start_over(root.path()), Err(RecoverError::Failed));
+        assert!(database.exists());
+        // An encrypted one whose key files are gone can never open.
+        header[20] = 80;
+        std::fs::write(&database, header).unwrap();
+        start_over(root.path()).unwrap();
+        assert!(!database.exists());
     }
 
     #[test]

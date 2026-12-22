@@ -744,6 +744,7 @@ pub fn run() {
             host_control::host_stop,
             host_control::host_restart,
             host_control::host_recover,
+            host_control::host_start_over,
             handoff::ratspeak_handover,
             handoff::profile_has_identity,
             handoff::open_ratspeak,

@@ -236,7 +236,7 @@ fn print_cli(answer: Cli) -> ExitCode {
         }
         Cli::Usage => {
             eprintln!(
-                "usage: ratspeakd [--data-dir PATH] [--wait SECS] [--supervised] [--adopt] [--core-agreement] [--version]\n       ratspeakd --offline [--probe] [--data-dir PATH]\n       ratspeakd --recover [--data-dir PATH] < {{\"secret\": ..., \"pin\": ...}}"
+                "usage: ratspeakd [--data-dir PATH] [--wait SECS] [--supervised] [--adopt] [--core-agreement] [--version]\n       ratspeakd --offline [--probe] [--data-dir PATH]\n       ratspeakd --recover [--data-dir PATH] < {{\"secret\": ..., \"pin\": ...}} | {{\"start_over\": true}}"
             );
             ExitCode::from(2)
         }
@@ -262,14 +262,18 @@ fn print_cli(answer: Cli) -> ExitCode {
 }
 
 /// Open the profile with what a launcher writes to standard input, never an
-/// argument, which other programs could read. This program does it, so the
-/// keystore item it makes is its own.
+/// argument, which other programs could read; or, with no secret there, delete
+/// one nothing opens. This program does it, so the keystore item it makes is
+/// its own.
 fn recover_profile(data_root: &Path) -> Result<(), RecoverError> {
     #[derive(serde::Deserialize)]
     struct Request {
-        secret: Secret,
+        #[serde(default)]
+        secret: Option<Secret>,
         #[serde(default)]
         pin: Option<Secret>,
+        #[serde(default)]
+        start_over: bool,
     }
     const MAX_REQUEST_BYTES: usize = 2 * vault::MAX_IDENTITY_IMPORT_BYTES;
     // Sized up front: a grown buffer would leave a copy behind.
@@ -280,12 +284,16 @@ fn recover_profile(data_root: &Path) -> Result<(), RecoverError> {
         .read_to_end(&mut input)
         .map_err(|_| RecoverError::Failed)?;
     let request: Request = serde_json::from_slice(&input).map_err(|_| RecoverError::NotAKey)?;
-    ratspeak_host::recovery::recover(
-        data_root,
-        request.secret.expose(),
-        request.pin.as_ref().map(Secret::expose),
-        ratspeak_host::KeystoreChoice::for_apps(),
-    )?;
+    match request.secret {
+        None if request.start_over => ratspeak_host::recovery::start_over(data_root)?,
+        None => return Err(RecoverError::NotAKey),
+        Some(secret) => ratspeak_host::recovery::recover(
+            data_root,
+            secret.expose(),
+            request.pin.as_ref().map(Secret::expose),
+            ratspeak_host::KeystoreChoice::for_apps(),
+        )?,
+    }
     let _ = ratspeak_ipc::owner::remove_failure(data_root);
     Ok(())
 }

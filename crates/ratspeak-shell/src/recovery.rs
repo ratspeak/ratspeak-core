@@ -62,8 +62,35 @@ pub async fn recover(
         .map_err(|_| refused("failed"))?
 }
 
-/// Open the profile at `data_root` with `binary`, a `ratspeakd`. The secret
-/// goes over a pipe, never in an argument other programs could read.
+/// Delete the profile at `data_root`, which nothing here opens, blocking. No
+/// host may serve it.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn start_over_here(data_root: &Path) -> Result<(), ShellError> {
+    ratspeak_vault::recovery::start_over(data_root).map_err(|error| refused(error.reason()))?;
+    let _ = ratspeak_ipc_client::owner::remove_failure(data_root);
+    Ok(())
+}
+
+/// [`start_over_here`], off the async threads.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub async fn start_over(data_root: &Path) -> Result<(), ShellError> {
+    let root = data_root.to_owned();
+    tauri::async_runtime::spawn_blocking(move || start_over_here(&root))
+        .await
+        .map_err(|_| refused("failed"))?
+}
+
+/// Whether the profile at `data_root`, whose key was missing, opens by now:
+/// iCloud Keychain can bring it minutes after a new iPhone's first launch.
+#[cfg(target_os = "ios")]
+pub async fn key_arrived(data_root: &Path) -> bool {
+    let root = data_root.to_owned();
+    tauri::async_runtime::spawn_blocking(move || ratspeak_vault::recovery::opens(&root))
+        .await
+        .unwrap_or(false)
+}
+
+/// Open the profile at `data_root` with `binary`, a `ratspeakd`.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn recover(
     binary: &Path,
@@ -71,14 +98,29 @@ pub async fn recover(
     secret: Secret,
     pin: Option<Secret>,
 ) -> Result<(), ShellError> {
-    use std::process::Stdio;
-    use tokio::io::AsyncWriteExt;
-
     #[derive(serde::Serialize)]
     struct Request {
         secret: Secret,
         pin: Option<Secret>,
     }
+    let request = serde_json::to_string(&Request { secret, pin })
+        .map(Secret::new)
+        .map_err(|_| refused("failed"))?;
+    ask(binary, data_root, request).await
+}
+
+/// Delete the profile at `data_root`, which nothing here opens, with `binary`.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub async fn start_over(binary: &Path, data_root: &Path) -> Result<(), ShellError> {
+    ask(binary, data_root, Secret::new(r#"{"start_over":true}"#)).await
+}
+
+/// The request goes over a pipe, never in an argument other programs could read.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn ask(binary: &Path, data_root: &Path, request: Secret) -> Result<(), ShellError> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
     #[derive(serde::Deserialize)]
     struct Answer {
         ok: bool,
@@ -86,9 +128,6 @@ pub async fn recover(
         reason: Option<String>,
     }
     let failed = |_| refused("failed");
-    let request = serde_json::to_string(&Request { secret, pin })
-        .map(Secret::new)
-        .map_err(|_| refused("failed"))?;
     let mut command = tokio::process::Command::new(binary);
     command
         .arg("--recover")

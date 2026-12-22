@@ -18,7 +18,7 @@ var HOST_ACTION_FAILURES = {
 
 var HOST_UPDATES = ['app', 'network', 'both'];
 var HOST_BLOCKS = ['profile_in_use', 'newer_database', 'stopped', 'not_added', 'superseded', 'storage', 'incomplete', 'update_messenger',
-    'adopting', 'adopt_failed', 'legacy_profile', 'handover', 'moving'];
+    'adopting', 'adopt_failed', 'legacy_profile', 'handover', 'moving', 'key_lost', 'keystore_unavailable'];
 var HOST_ADOPT_STAGES = ['copy', 'update', 'check'];
 // The one-time update shows its steps only once it has taken this long.
 var HOST_ADOPTING_SHOWN_AFTER_MS = 1000;
@@ -105,6 +105,12 @@ function hostStatusModel(state, pendingAction, appVersion) {
     }
     if (state.blocked === 'newer_database') {
         return { tone: 'warning', meta: 'Needs an update', actions: [], locked: false };
+    }
+    if (state.blocked === 'key_lost') {
+        return { tone: 'warning', meta: 'Your data is locked', actions: [], locked: false };
+    }
+    if (state.blocked === 'keystore_unavailable') {
+        return { tone: 'warning', meta: 'Couldn’t open your data', actions: ['start'], locked: false };
     }
     if (state.blocked === 'stopped' || state.blocked === 'not_added') {
         return { tone: 'offline', meta: 'Off', actions: ['start'], locked: false };
@@ -194,6 +200,24 @@ function hostEmptyStateModel(state) {
             action: 'update',
             label: 'Get the update'
         };
+    }
+    // Encrypted, and this device has no key for it (locked_data.js).
+    if (state.blocked === 'key_lost') {
+        var locked = RS.lockedData.lockedCopy();
+        return {
+            title: locked.title,
+            description: locked.body,
+            action: 'enter_phrase',
+            label: locked.primary,
+            secondary: 'use_backup',
+            secondaryLabel: locked.secondary,
+            link: 'start_over',
+            linkLabel: locked.third
+        };
+    }
+    if (state.blocked === 'keystore_unavailable') {
+        var keystore = RS.lockedData.keystoreCopy('Ratspeak Core');
+        return { title: keystore.title, description: keystore.body, action: 'start', label: keystore.primary };
     }
     if (state.blocked === 'storage') {
         return {
@@ -442,6 +466,13 @@ function renderHostEmptyState() {
         secondary.hidden = !model.secondary;
         secondary.dataset.hostAction = model.secondary || '';
         secondary.textContent = model.secondaryLabel || '';
+        secondary.disabled = !!_hostPendingAction;
+    }
+    var link = document.getElementById('host-empty-link');
+    if (link) {
+        link.hidden = !model.link || !!_hostPendingAction;
+        link.dataset.hostAction = model.link || '';
+        link.textContent = model.linkLabel || '';
     }
     var title = document.getElementById('host-empty-title');
     var description = document.getElementById('host-empty-desc');
@@ -602,6 +633,16 @@ function runHostAction(action) {
     });
 }
 
+// Opened or begun again, the data is served by a host on its way: as after Turn on.
+function hostDataOpened() {
+    if (_hostStartWait) clearTimeout(_hostStartWait);
+    _hostPendingAction = 'start';
+    _hostUnavailableSeen = true;
+    _hostStartWait = setTimeout(endHostStartWait, HOST_START_WAIT_MS);
+    renderHost();
+    RS.invoke('host_state').then(applyHostState, function() {});
+}
+
 function unlockHostIdentity() {
     return RS.invoke('api_startup_progress').then(function(progress) {
         if (progress && progress.stage === 'hw_locked') showHwUnlock(progress.hw_locked, progress.hw_locked_kind);
@@ -619,6 +660,11 @@ document.addEventListener('click', function(event) {
     }
     if (trigger.dataset.hostAction === 'quit_old') {
         RS.invoke('quit_old_app').catch(function() {});
+        return;
+    }
+    var wayIn = { enter_phrase: 'enterPhrase', use_backup: 'useBackup', start_over: 'startOver' }[trigger.dataset.hostAction];
+    if (wayIn) {
+        RS.lockedData[wayIn](hostDataOpened);
         return;
     }
     if (trigger.dataset.hostAction === 'copy_details') {
