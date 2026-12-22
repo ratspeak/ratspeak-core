@@ -601,11 +601,8 @@ function identityDetailHtml(ident) {
                 : _identityProp('PIN', 'Not set.', _identitySmallBtn('Set PIN', 'pin-set'))) +
             (ident.has_mnemonic
                 // Only the identity in use can show its phrase.
-                ? RS.recoveryPhrase.unsaved(ident)
-                    ? _identityProp('Recovery phrase', 'Not saved yet. Without it, you could lose this identity and your messages.' + (ident.is_active ? '' : ' Switch to it to save it.'),
-                        ident.is_active ? _identitySmallBtn('Save', 'phrase', 'ui-btn--primary') : '')
-                    : _identityProp('Recovery phrase', RECOVERY_PHRASE_WORDS + ' words that restore this identity on any device.' + (ident.is_active ? '' : ' Switch to it to see them.'),
-                        ident.is_active ? _identitySmallBtn('View', 'phrase') : '')
+                ? _identityProp('Recovery phrase', RECOVERY_PHRASE_WORDS + ' words that restore this identity on any device.' + (ident.is_active ? '' : ' Switch to it to see them.'),
+                    ident.is_active ? _identitySmallBtn('View', 'phrase') : '')
                 : _identityProp('Recovery phrase', 'This identity has no recovery phrase on this device. Export a backup instead.', '')) +
             _identityProp('Export', 'Save a backup file of your private key.', _identitySmallBtn('Export…', 'export')) +
             autoLock +
@@ -633,7 +630,7 @@ function identityDetailHtml(ident) {
             : '<button type="button" class="ui-menu-item ui-menu-item--danger" data-identity-action="delete">' + RS.kit.icon('trash') + '<span class="lbl">' + deleteLabel + '</span></button>') +
         '</div>';
 
-    return head + '<div class="person-wrap person-body"><div class="person-main">' + failed + profile + security + '</div>' +
+    return head + '<div class="person-wrap person-body"><div class="person-main">' + failed + (isCompactLayout() ? '' : RS.recoveryPhrase.reminder(ident)) + profile + security + '</div>' +
         '<aside class="person-side" aria-label="Addresses and identity actions">' + addresses + details + danger + '</aside></div>';
 }
 
@@ -660,7 +657,7 @@ function renderIdentityPage() {
     if (selected) selectedIdentityHash = selected.hash;
 
     var listHtml = sorted.length
-        ? '<div class="ui-list"><ul class="person-rows">' + sorted.map(function(ident) {
+        ? (phone && activeIdentity() ? RS.recoveryPhrase.reminder(activeIdentity()) : '') + '<div class="ui-list"><ul class="person-rows">' + sorted.map(function(ident) {
             return identityRowHtml(ident, !phone && selected && ident.hash === selected.hash);
         }).join('') + '</ul></div>' + identityAddRowHtml()
         : '<div class="ui-empty ui-empty--quiet ui-empty--center"><p class="ui-empty-body">No identity is loaded.</p></div>';
@@ -780,6 +777,7 @@ function _identityRunAction(action, trigger) {
     var ident = selectedIdentity();
     if (action === 'back') { showIdentityPhoneList(); return; }
     if (action === 'add') { openIdentityAddMenu(trigger); return; }
+    if (action.indexOf('reminder-') === 0) ident = activeIdentity();
     if (!ident) return;
     if (action === 'switch') switchToIdentity(ident.hash);
     else if (action === 'share') shareAddress(ident.lxmf_hash || ident.hash, identityDisplayName(ident));
@@ -789,8 +787,9 @@ function _identityRunAction(action, trigger) {
     else if (action === 'pin-change') openSetPasscodeModal(ident, true);
     else if (action === 'pin-remove') openRemovePasscodeModal(ident);
     else if (action === 'hardware-pin') openHardwareChangePinModal(ident);
-    else if (action === 'phrase') RS.recoveryPhrase.view(ident);
-    else if (action === 'export') exportIdentityBackup(ident.hash);
+    else if (action === 'phrase' || action === 'reminder-phrase') RS.recoveryPhrase.view(ident);
+    else if (action === 'export' || action === 'reminder-export') exportIdentityBackup(ident.hash);
+    else if (action === 'reminder-dismiss') RS.recoveryPhrase.note(ident.hash, 'dismissed');
     else if (action === 'autolock') openIdentityAutoLockMenu(trigger);
     else if (action === 'delete') deleteIdentityByHash(ident.hash);
 }

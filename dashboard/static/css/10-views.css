@@ -495,6 +495,8 @@ body.setup-active .main-content {
 
 .view-grid-identity #panel-identity-active { grid-column: 1 / -1; }
 
+#identity-list > .phrase-reminder { margin: 4px 16px 12px; }
+
 .identity-import-preview {
     border: 1px solid var(--border-surface-soft);
     border-radius: var(--radius-md);
