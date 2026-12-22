@@ -289,13 +289,6 @@
 			path = "ratspeak-core_iOS";
 			sourceTree = "<group>";
 		};
-		"TEMP_29CAD277-F6A6-471B-B085-BB323E80D105" /* arm64 */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = arm64;
-			sourceTree = "<group>";
-		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */

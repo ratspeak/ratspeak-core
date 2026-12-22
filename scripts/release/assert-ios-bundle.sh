@@ -98,6 +98,11 @@ if [[ "$mode" == testflight ]]; then
       grep -Fq '"packet-tunnel-provider"' || fail "$bundle: no packet tunnel entitlement"
     plutil -extract 'com\.apple\.security\.application-groups' json -o - "$entitlements" |
       grep -Fq "\"$group\"" || fail "$bundle: not in the App Group $group"
+    # iCloud Keychain keeps the profile key's copy only in a group both name with the team's prefix.
+    keychain="$(raw "$bundle/Info.plist" RatspeakKeychainGroup)"
+    [[ "$keychain" =~ ^[A-Z0-9]{10}\.$group$ ]] || fail "$bundle: RatspeakKeychainGroup is '$keychain'"
+    plutil -extract keychain-access-groups json -o - "$entitlements" |
+      grep -Fq "\"$keychain\"" || fail "$bundle: not in the keychain group $keychain"
     if [[ "$bundle" == "$app" ]]; then
       # Call alerts break through a Focus; the tunnel posts them as the app's.
       expect "$entitlements" 'com\.apple\.developer\.usernotifications\.time-sensitive' true

@@ -6,7 +6,7 @@
 
 use zeroize::Zeroizing;
 
-use crate::profile_key::{Keystore, KeystoreError};
+use crate::profile_key::{Keystore, KeystoreError, SyncedSecrets};
 
 /// Android: the process's JavaVM, from the library's `JNI_OnLoad`.
 #[cfg(target_os = "android")]
@@ -34,6 +34,13 @@ impl Keystore for NativeKeystore {
             Err(KeystoreError::Missing) => Ok(()),
             done => done,
         }
+    }
+
+    fn synced(&self) -> Option<&dyn SyncedSecrets> {
+        #[cfg(target_os = "ios")]
+        return Some(&platform::ICloudKeychain);
+        #[cfg(not(target_os = "ios"))]
+        None
     }
 }
 
@@ -82,10 +89,13 @@ mod platform {
     };
     use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching, SecItemDelete};
 
-    use super::KeystoreError;
+    use zeroize::Zeroizing;
+
+    use super::{KeystoreError, SyncedSecrets};
 
     unsafe extern "C" {
         static kSecAttrAccessible: CFStringRef;
+        static kSecAttrSynchronizable: CFStringRef;
     }
 
     type Query = CFMutableDictionary<CFString, CFType>;
@@ -95,17 +105,16 @@ mod platform {
         unsafe { CFString::wrap_under_get_rule(name) }
     }
 
-    /// The App Group every Ratspeak process names in its Info.plist; its
-    /// identifier is a keychain access group too.
-    fn group() -> Result<CFString, KeystoreError> {
+    /// The keychain group `key` names in the Info.plist of every Ratspeak process.
+    fn group(key: &'static str) -> Result<CFString, KeystoreError> {
         CFBundle::main_bundle()
             .info_dictionary()
-            .find(CFString::from_static_string("RatspeakAppGroup"))
+            .find(CFString::from_static_string(key))
             .and_then(|group| group.downcast::<CFString>())
-            .ok_or_else(|| KeystoreError::Unavailable("the app names no App Group".into()))
+            .ok_or_else(|| KeystoreError::Unavailable(format!("the app names no {key}")))
     }
 
-    fn query(profile: &str) -> Result<Query, KeystoreError> {
+    fn items(service: &str, group: CFString) -> Query {
         let mut query = Query::new();
         // SAFETY: constants of the Security framework.
         unsafe {
@@ -113,14 +122,54 @@ mod platform {
                 &name(kSecClass),
                 &name(kSecClassGenericPassword).as_CFType(),
             );
-            query.add(
-                &name(kSecAttrService),
-                &CFString::from_static_string("org.ratspeak.profile.v1").as_CFType(),
-            );
+            query.add(&name(kSecAttrService), &CFString::new(service).as_CFType());
+            query.add(&name(kSecAttrAccessGroup), &group.as_CFType());
+        }
+        query
+    }
+
+    /// The App Group's identifier is a keychain access group too.
+    fn query(profile: &str) -> Result<Query, KeystoreError> {
+        let mut query = items("org.ratspeak.profile.v1", group("RatspeakAppGroup")?);
+        // SAFETY: as in `items`.
+        unsafe {
             query.add(&name(kSecAttrAccount), &CFString::new(profile).as_CFType());
-            query.add(&name(kSecAttrAccessGroup), &group()?.as_CFType());
         }
         Ok(query)
+    }
+
+    /// `profile`'s items in iCloud Keychain, or the one of a `way` in. Apple
+    /// syncs only what a keychain group holds, never an App Group's.
+    fn synced(profile: &str, way: Option<&str>) -> Result<Query, KeystoreError> {
+        let service = format!("org.ratspeak.profile.v1.{profile}");
+        let mut query = items(&service, group("RatspeakKeychainGroup")?);
+        // SAFETY: as in `items`.
+        unsafe {
+            query.add(
+                &name(kSecAttrSynchronizable),
+                &CFBoolean::true_value().as_CFType(),
+            );
+            if let Some(way) = way {
+                query.add(&name(kSecAttrAccount), &CFString::new(way).as_CFType());
+            }
+        }
+        Ok(query)
+    }
+
+    pub struct ICloudKeychain;
+
+    impl SyncedSecrets for ICloudKeychain {
+        fn read(&self, profile: &str, way: &str) -> Result<Zeroizing<Vec<u8>>, KeystoreError> {
+            find(synced(profile, Some(way))?).map(Zeroizing::new)
+        }
+
+        fn write(&self, profile: &str, way: &str, secret: &[u8]) -> Result<(), KeystoreError> {
+            replace(synced(profile, Some(way))?, secret)
+        }
+
+        fn delete(&self, profile: &str, way: Option<&str>) -> Result<(), KeystoreError> {
+            remove(&synced(profile, way)?)
+        }
     }
 
     fn checked(status: OSStatus) -> Result<(), KeystoreError> {
@@ -134,7 +183,18 @@ mod platform {
     }
 
     pub fn read(profile: &str) -> Result<Vec<u8>, KeystoreError> {
-        let mut query = query(profile)?;
+        find(query(profile)?)
+    }
+
+    pub fn write(profile: &str, secret: &[u8]) -> Result<(), KeystoreError> {
+        replace(query(profile)?, secret)
+    }
+
+    pub fn delete(profile: &str) -> Result<(), KeystoreError> {
+        remove(&query(profile)?)
+    }
+
+    fn find(mut query: Query) -> Result<Vec<u8>, KeystoreError> {
         let mut found: CFTypeRef = std::ptr::null();
         // SAFETY: a well-formed query, and data the call hands over to us.
         unsafe {
@@ -149,12 +209,11 @@ mod platform {
         }
     }
 
-    pub fn write(profile: &str, secret: &[u8]) -> Result<(), KeystoreError> {
-        match delete(profile) {
+    fn replace(mut item: Query, secret: &[u8]) -> Result<(), KeystoreError> {
+        match remove(&item) {
             Ok(()) | Err(KeystoreError::Missing) => {}
             Err(error) => return Err(error),
         }
-        let mut item = query(profile)?;
         // SAFETY: as in `query`.
         unsafe {
             item.add(
@@ -169,9 +228,9 @@ mod platform {
         }
     }
 
-    pub fn delete(profile: &str) -> Result<(), KeystoreError> {
+    fn remove(query: &Query) -> Result<(), KeystoreError> {
         // SAFETY: a well-formed query.
-        checked(unsafe { SecItemDelete(query(profile)?.as_concrete_TypeRef()) })
+        checked(unsafe { SecItemDelete(query.as_concrete_TypeRef()) })
     }
 }
 

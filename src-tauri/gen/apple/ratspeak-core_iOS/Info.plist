@@ -42,12 +42,14 @@
 	<string>Ratspeak Core uses Bluetooth to connect to radios and nearby phones when you turn them on.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Ratspeak Core uses the camera to scan the QR code of a computer you add.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Ratspeak Core uses your approximate location only when you tap Use current location to place a radio you show on the public map.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Required when you enable a TCP or Local interface in Network settings so Ratspeak Core can reach other nodes on your local network.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Ratspeak Core uses your approximate location only when you tap Use current location to place a radio you show on the public map.</string>
 	<key>RatspeakAppGroup</key>
 	<string>group.$(RATSPEAK_BUNDLE_ID)</string>
+	<key>RatspeakKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)</string>
 	<key>RatspeakTunnelBundle</key>
 	<string>$(RATSPEAK_BUNDLE_ID).tunnel</string>
 	<key>UIApplicationSceneManifest</key>

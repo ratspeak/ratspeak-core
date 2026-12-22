@@ -83,6 +83,7 @@ targets:
         # The tunnel has local network access already (TN3179); this covers App Review.
         NSLocalNetworkUsageDescription: Required when you enable a TCP or Local interface in Network settings so Ratspeak Core can reach other nodes on your local network.
         RatspeakAppGroup: group.$(RATSPEAK_BUNDLE_ID)
+        RatspeakKeychainGroup: $(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)
         RatspeakTunnelBundle: $(RATSPEAK_BUNDLE_ID).tunnel
         # Only opens the app, so Ratspeak can find and open it; no routes.
         CFBundleURLTypes:
@@ -98,6 +99,11 @@ targets:
       properties:
         com.apple.developer.networking.networkextension: [packet-tunnel-provider]
         com.apple.security.application-groups: [group.$(RATSPEAK_BUNDLE_ID)]
+        # Holds the profile key's copy in iCloud Keychain, which App Groups never sync. This target's
+        # own group comes first: it is where an item that names none goes.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+          - $(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)
         # Call alerts break through a Focus. The tunnel posts them as this app's; an extension's
         # App ID cannot hold the entitlement.
         com.apple.developer.usernotifications.time-sensitive: true
@@ -154,6 +160,7 @@ targets:
         CFBundleVersion: "1103"
         NSBluetoothAlwaysUsageDescription: Ratspeak Core uses Bluetooth to connect to radios and nearby phones when you turn them on.
         RatspeakAppGroup: group.$(RATSPEAK_BUNDLE_ID)
+        RatspeakKeychainGroup: $(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
@@ -162,6 +169,11 @@ targets:
       properties:
         com.apple.developer.networking.networkextension: [packet-tunnel-provider]
         com.apple.security.application-groups: [group.$(RATSPEAK_BUNDLE_ID)]
+        # Holds the profile key's copy in iCloud Keychain, which App Groups never sync. This target's
+        # own group comes first: it is where an item that names none goes.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+          - $(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)
         # The host's AutoInterface and Local Network multicast run in the tunnel.
         com.apple.developer.networking.multicast: true
     settings:

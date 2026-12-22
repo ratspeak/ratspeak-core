@@ -60,6 +60,7 @@ for plist in "$info_plist" "$tunnel_plist"; do
   expect_raw "$plist" CFBundleShortVersionString "$expected_version"
   expect_raw "$plist" CFBundleVersion "$expected_build"
   expect_raw "$plist" RatspeakAppGroup 'group.$(RATSPEAK_BUNDLE_ID)'
+  expect_raw "$plist" RatspeakKeychainGroup '$(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)'
 done
 expect_raw "$info_plist" RatspeakTunnelBundle '$(RATSPEAK_BUNDLE_ID).tunnel'
 expect_raw "$info_plist" LSRequiresIPhoneOS true
@@ -88,6 +89,8 @@ done
 for entitlements_file in "$entitlements" "$tunnel_entitlements"; do
   expect_json "$entitlements_file" 'com\.apple\.developer\.networking\.networkextension' '["packet-tunnel-provider"]'
   expect_json "$entitlements_file" 'com\.apple\.security\.application-groups' '["group.$(RATSPEAK_BUNDLE_ID)"]'
+  expect_json "$entitlements_file" keychain-access-groups \
+    '["$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)","$(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)"]'
 done
 # Ratspeak's call alerts break through a Focus; the tunnel posts them as the app's, whose App ID holds this.
 expect_raw "$entitlements" 'com\.apple\.developer\.usernotifications\.time-sensitive' true

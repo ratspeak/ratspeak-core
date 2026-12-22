@@ -12,5 +12,10 @@
 	<array>
 		<string>group.$(RATSPEAK_BUNDLE_ID)</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+		<string>$(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)</string>
+	</array>
 </dict>
 </plist>

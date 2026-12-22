@@ -31,5 +31,7 @@
 	</dict>
 	<key>RatspeakAppGroup</key>
 	<string>group.$(RATSPEAK_BUNDLE_ID)</string>
+	<key>RatspeakKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)group.$(RATSPEAK_BUNDLE_ID)</string>
 </dict>
 </plist>
