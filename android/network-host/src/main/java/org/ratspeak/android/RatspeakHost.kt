@@ -23,6 +23,10 @@ object RatspeakHost {
     const val REASON_MISSING_NATIVE = "missing_native"
     /** Ratspeak from before Ratspeak Core holds the profile and cannot hand it over. */
     const val REASON_UPDATE_MESSENGER = "update_messenger"
+    /** This phone lost what opens the profile: a recovery phrase does. */
+    const val REASON_KEY_LOST = "key_lost"
+    /** The Keystore did not answer; a later start may work. */
+    const val REASON_KEYSTORE_UNAVAILABLE = "keystore_unavailable"
     /** Moving the profile from Ratspeak failed; the next start tries again. */
     const val REASON_HANDOVER = "handover"
     /** STARTING while Ratspeak's profile moves here, which can take minutes. */

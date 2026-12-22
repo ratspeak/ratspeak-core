@@ -17,7 +17,12 @@ import kotlin.concurrent.thread
  * line was cut short.
  */
 object RatspeakHandoverManifest {
-    const val VERSION = 2
+    /** The hand-over this build speaks. */
+    const val VERSION = 3
+    /** The first that streams this listing. */
+    const val STREAMED_FROM = 2
+    /** The first whose profile may be encrypted, and brings what opens it. */
+    const val SECRETS_FROM = 3
     /** A listing that sends nothing for this long has stalled. */
     const val QUIET_MS = 60_000
 

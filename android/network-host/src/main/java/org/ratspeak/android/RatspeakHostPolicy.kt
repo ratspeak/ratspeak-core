@@ -232,6 +232,8 @@ object RatspeakHostPolicy {
         RatspeakHost.REASON_NEWER_SCHEMA -> "Your data is from a newer Ratspeak Core. Update to open it"
         RatspeakHost.REASON_MISSING_NATIVE -> "Ratspeak Core is incomplete. Reinstall it"
         RatspeakHost.REASON_UPDATE_MESSENGER -> "Update Ratspeak first"
+        RatspeakHost.REASON_KEY_LOST -> "Open Ratspeak Core and enter your recovery phrase"
+        RatspeakHost.REASON_KEYSTORE_UNAVAILABLE -> "This phone's secure storage did not answer. Open Ratspeak Core to try again"
         RatspeakHost.REASON_HANDOVER -> "Could not move your data from Ratspeak. Open Ratspeak Core to try again"
         RatspeakCore.REASON_NO_SPACE -> "Not enough space to move your data. Free up space, then open Ratspeak Core"
         RatspeakCore.REASON_ADOPTION_FAILED -> "Your data wasn't changed. Open Ratspeak Core to try again"

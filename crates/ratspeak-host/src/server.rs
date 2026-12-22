@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ratspeak_api::system::{
@@ -37,6 +37,7 @@ use crate::events::{self, EventBus};
 use crate::host::HostOptions;
 use crate::limits::HostLimits;
 use crate::memory::MemoryPressure;
+use crate::protect::Unprotected;
 use crate::state::AppState;
 use crate::{Reply, dispatch, helpers};
 
@@ -76,6 +77,8 @@ pub struct Server {
     /// With [`ClientTrust::AppToken`], what Ratspeak Core and the CLI present.
     app_token: Option<Secret>,
     alerts: Arc<ClientAlertsHub>,
+    /// `host_info`'s `encryption`.
+    encryption: OnceLock<Value>,
 }
 
 /// How the server tells Ratspeak Core and the CLI from other apps.
@@ -149,6 +152,7 @@ impl Server {
             known_apps: Mutex::new(known_apps),
             shutdown: watch::channel(false).0,
             shutdown_reason: Mutex::default(),
+            encryption: OnceLock::new(),
             runtime: tokio::runtime::Handle::current(),
             limits: *limits,
             app_token,
@@ -450,6 +454,16 @@ impl Server {
         }
     }
 
+    /// Whether the profile is encrypted, and if not, why.
+    pub(crate) fn report_encryption(&self, on: bool, why: Option<&Unprotected>) {
+        let mut encryption = json!({ "on": on });
+        if let Some(why) = why.filter(|_| !on) {
+            encryption["reason"] = why.reason().into();
+            encryption["short_by"] = why.short_by().into();
+        }
+        let _ = self.encryption.set(encryption);
+    }
+
     fn info(&self) -> Value {
         let (epoch, igen, rgen) = self.bus.generations();
         let mut info = json!({
@@ -470,6 +484,9 @@ impl Server {
             "schema": crate::db::adoption::CURRENT_SCHEMA,
             "adoption": crate::commands::system::adoption_info(&self.state),
         });
+        if let Some(encryption) = self.encryption.get() {
+            info["encryption"] = encryption.clone();
+        }
         // API 1.1: only the offline host says; absent means full.
         if self.state.profile().is_offline() {
             info["mode"] = "offline".into();

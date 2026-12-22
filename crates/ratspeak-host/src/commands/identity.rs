@@ -3,6 +3,16 @@
 use std::sync::Arc;
 
 use crate::State;
+use crate::commands::shared::{
+    active_rns_config_dir, emit_hub_interfaces, remove_stored_file_refs,
+};
+use crate::db;
+use crate::error::{AppError, AppResult};
+use crate::helpers::{
+    active_identity_id, sanitize_announced_display_name, sanitize_announced_status, sanitize_text,
+    validate_hex,
+};
+use crate::state::{ActivityRequestFence, AppState, OwnedIdentitySwitchGuard, OwnedRoutineGuard};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use ratspeak_api::events;
@@ -16,27 +26,16 @@ use ratspeak_api::identity::{
 use ratspeak_api::{Ack, Secret};
 use rns_identity::destination::Destination;
 use rns_identity::identity::Identity;
-use serde::{Deserialize, Serialize};
-
-use crate::commands::shared::{
-    active_rns_config_dir, emit_hub_interfaces, remove_stored_file_refs,
-};
-use crate::db;
-use crate::error::{AppError, AppResult};
-use crate::helpers::{
-    active_identity_id, sanitize_announced_display_name, sanitize_announced_status, sanitize_text,
-    validate_hex,
-};
-use crate::state::{ActivityRequestFence, AppState, OwnedIdentitySwitchGuard, OwnedRoutineGuard};
 use zeroize::Zeroizing;
 
 use ratspeak_common::LXMF_DELIVERY_APP_NAME as LXMF_APP_NAME;
 use ratspeak_runtime::activity::ActivityRecorderError;
+use ratspeak_runtime::vault;
 use ratspeak_runtime::vault::backup::IDENTITY_BACKUP_FORMAT;
-use ratspeak_runtime::vault::{self, VaultJob};
-
-const LEGACY_IDENTITY_BACKUP_FORMAT: &str = "ratspeak.identity.v1";
-const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+use ratspeak_runtime::vault::identity_text::{
+    EncryptedIdentityBackupV2, KeyBytes, ParsedIdentityImport, base32_encode_padded,
+    parse_private_identity,
+};
 
 fn identity_activity_reset_error(_error: ActivityRecorderError) -> AppError {
     tracing::error!(
@@ -95,268 +94,11 @@ where
     .await
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-struct EncryptedIdentityBackupV2 {
-    format: String,
-    kind: String,
-    vault: ratspeak_runtime::vault::EncryptedVault,
-    identity_hash: String,
-    lxmf_hash: String,
-    #[serde(default)]
-    display_name: String,
-    #[serde(default)]
-    status: String,
-    #[serde(default)]
-    nickname: String,
-    exported_at: f64,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct LegacyIdentityBackupV1 {
-    format: String,
-    kind: String,
-    private_key: Secret,
-    identity_hash: String,
-    lxmf_hash: String,
-    #[serde(default)]
-    display_name: String,
-    #[serde(default)]
-    status: String,
-    #[serde(default)]
-    nickname: String,
-    exported_at: f64,
-}
-
-/// A private key in memory: zeroized when dropped.
-type KeyBytes = Zeroizing<Vec<u8>>;
-
-#[derive(Debug)]
-struct ParsedIdentityImport {
-    key_bytes: KeyBytes,
-    format: &'static str,
-    mnemonic: Option<Secret>,
-    /// A backup's display name, which an import given no name keeps.
-    backup_name: Option<String>,
-}
-
 fn now_ts() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
-}
-
-fn base32_value(ch: u8) -> Option<u8> {
-    match ch {
-        b'A'..=b'Z' => Some(ch - b'A'),
-        b'a'..=b'z' => Some(ch - b'a'),
-        b'2'..=b'7' => Some(ch - b'2' + 26),
-        _ => None,
-    }
-}
-
-pub(crate) fn base32_decode_text(text: &str) -> Result<KeyBytes, String> {
-    // Sized up front: a grown buffer would leave a copy behind.
-    let mut out = Zeroizing::new(Vec::with_capacity(text.len() * 5 / 8 + 1));
-    let mut buffer: u32 = 0;
-    let mut bits: u8 = 0;
-    let mut saw_padding = false;
-
-    for ch in text.bytes() {
-        if ch.is_ascii_whitespace() || ch == b'-' {
-            continue;
-        }
-        if ch == b'=' {
-            saw_padding = true;
-            continue;
-        }
-        if saw_padding {
-            return Err("Invalid base32 private key padding".into());
-        }
-        let value =
-            base32_value(ch).ok_or_else(|| "Invalid base32 private key data".to_string())?;
-        buffer = (buffer << 5) | value as u32;
-        bits += 5;
-        while bits >= 8 {
-            bits -= 8;
-            out.push(((buffer >> bits) & 0xff) as u8);
-            if bits > 0 {
-                buffer &= (1 << bits) - 1;
-            } else {
-                buffer = 0;
-            }
-        }
-    }
-
-    Ok(out)
-}
-
-pub(crate) fn base32_encode_padded(bytes: &[u8]) -> String {
-    // Sized up front: a grown buffer would leave a copy behind.
-    let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
-    let mut buffer: u32 = 0;
-    let mut bits: u8 = 0;
-
-    for byte in bytes {
-        buffer = (buffer << 8) | *byte as u32;
-        bits += 8;
-        while bits >= 5 {
-            bits -= 5;
-            out.push(BASE32_ALPHABET[((buffer >> bits) & 0x1f) as usize] as char);
-            if bits > 0 {
-                buffer &= (1 << bits) - 1;
-            } else {
-                buffer = 0;
-            }
-        }
-    }
-    if bits > 0 {
-        out.push(BASE32_ALPHABET[((buffer << (5 - bits)) & 0x1f) as usize] as char);
-    }
-    while !out.len().is_multiple_of(8) {
-        out.push('=');
-    }
-    out
-}
-
-fn parse_private_identity_bytes_with_job(
-    bytes: &[u8],
-    passcode: Option<&str>,
-    job: &VaultJob,
-) -> Result<ParsedIdentityImport, String> {
-    if bytes.len() > vault::MAX_IDENTITY_IMPORT_BYTES {
-        return Err("Identity import exceeds the 1 MiB limit".into());
-    }
-    if let Some(passcode) = passcode {
-        vault::validate_passcode(passcode).map_err(|e| e.to_string())?;
-    }
-    if bytes.len() == 64 {
-        return Ok(ParsedIdentityImport {
-            key_bytes: Zeroizing::new(bytes.to_vec()),
-            format: "raw-private-key",
-            mnemonic: None,
-            backup_name: None,
-        });
-    }
-
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| "Identity import must be a private identity backup or raw 64-byte key")?
-        .trim();
-    if text.is_empty() {
-        return Err("Identity import is empty".into());
-    }
-
-    if text.starts_with('{') {
-        let value = vault::parse_unique_json(text.as_bytes(), vault::MAX_IDENTITY_IMPORT_BYTES)
-            .map_err(|e| e.to_string())?;
-        let format = value.get("format").and_then(|v| v.as_str()).unwrap_or("");
-        if format == IDENTITY_BACKUP_FORMAT {
-            let backup = serde_json::from_value::<EncryptedIdentityBackupV2>(value)
-                .map_err(|_| "Encrypted identity backup is invalid".to_string())?;
-            if backup.kind != "private" {
-                return Err("Public identity backups are not activatable identities".into());
-            }
-            let passcode = passcode
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .ok_or_else(|| "Backup PIN required".to_string())?;
-            let unlocked = job
-                .decrypt_identity(passcode, &backup.vault)
-                .map_err(|e| match e {
-                    vault::VaultError::Auth => {
-                        "Incorrect backup PIN or corrupt identity backup".to_string()
-                    }
-                    _ => e.to_string(),
-                })?;
-            let mnemonic = unlocked.mnemonic().map(Secret::new);
-            let key_bytes = Zeroizing::new(unlocked.key().to_vec());
-            let identity = Identity::from_private_key(&key_bytes)
-                .map_err(|e| format!("Invalid identity backup key: {e}"))?;
-            let hash_hex = hex::encode(identity.hash);
-            if !backup.identity_hash.is_empty() && backup.identity_hash != hash_hex {
-                return Err("Identity backup hash does not match private key".into());
-            }
-            return Ok(ParsedIdentityImport {
-                key_bytes,
-                format: IDENTITY_BACKUP_FORMAT,
-                mnemonic,
-                backup_name: Some(backup.display_name),
-            });
-        }
-
-        if format == LEGACY_IDENTITY_BACKUP_FORMAT {
-            let backup = serde_json::from_value::<LegacyIdentityBackupV1>(value)
-                .map_err(|_| "Legacy identity backup is invalid".to_string())?;
-            if backup.kind != "private" {
-                return Err("Public identity backups are not activatable identities".into());
-            }
-            let key_bytes = B64
-                .decode(backup.private_key.expose().trim())
-                .map(Zeroizing::new)
-                .map_err(|_| "Invalid identity backup key data")?;
-            if key_bytes.len() != 64 {
-                return Err("Identity backup key must be exactly 64 bytes".into());
-            }
-            let identity = Identity::from_private_key(&key_bytes)
-                .map_err(|e| format!("Invalid identity backup key: {e}"))?;
-            let hash_hex = hex::encode(identity.hash);
-            if !backup.identity_hash.is_empty() && backup.identity_hash != hash_hex {
-                return Err("Identity backup hash does not match private key".into());
-            }
-            return Ok(ParsedIdentityImport {
-                key_bytes,
-                format: LEGACY_IDENTITY_BACKUP_FORMAT,
-                mnemonic: None,
-                backup_name: Some(backup.display_name),
-            });
-        }
-
-        return Err("Unsupported identity backup format".into());
-    }
-
-    if text.len() <= 128
-        && let Some(key_bytes) = hex::decode(text)
-            .ok()
-            .map(Zeroizing::new)
-            .filter(|key_bytes| key_bytes.len() == 64)
-    {
-        return Ok(ParsedIdentityImport {
-            key_bytes,
-            format: "hex-private-key",
-            mnemonic: None,
-            backup_name: None,
-        });
-    }
-
-    if text.len() <= 88
-        && let Some(key_bytes) = B64
-            .decode(text)
-            .ok()
-            .map(Zeroizing::new)
-            .filter(|key_bytes| key_bytes.len() == 64)
-    {
-        return Ok(ParsedIdentityImport {
-            key_bytes,
-            format: "base64-private-key",
-            mnemonic: None,
-            backup_name: None,
-        });
-    }
-
-    if text.len() <= 4096 + 104
-        && let Some(key_bytes) = base32_decode_text(text)
-            .ok()
-            .filter(|key_bytes| key_bytes.len() == 64)
-    {
-        return Ok(ParsedIdentityImport {
-            key_bytes,
-            format: "base32-private-key",
-            mnemonic: None,
-            backup_name: None,
-        });
-    }
-
-    Err("Identity import must contain a private identity, not a public-only identity".into())
 }
 
 #[cfg(test)]
@@ -365,7 +107,7 @@ fn parse_private_identity_bytes(
     passcode: Option<&str>,
 ) -> Result<ParsedIdentityImport, String> {
     let job = vault::try_acquire_job().map_err(|e| e.to_string())?;
-    parse_private_identity_bytes_with_job(bytes, passcode, &job)
+    parse_private_identity(bytes, passcode, &job)
 }
 
 fn bounded_encoded_input(text: &str, encoded_limit: usize) -> AppResult<&str> {
@@ -404,7 +146,7 @@ async fn parse_identity_import_async(
     }
     let job = vault::try_acquire_job().map_err(|e| AppError::service_unavailable(e.to_string()))?;
     tokio::task::spawn_blocking(move || {
-        parse_private_identity_bytes_with_job(&bytes, passcode.as_ref().map(Secret::expose), &job)
+        parse_private_identity(&bytes, passcode.as_ref().map(Secret::expose), &job)
     })
     .await
     .map_err(|_| AppError::internal("identity parsing task panicked"))?
@@ -2175,6 +1917,9 @@ pub async fn set_profile(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use ratspeak_runtime::vault::identity_text::{
+        LEGACY_IDENTITY_BACKUP_FORMAT, LegacyIdentityBackupV1,
+    };
     use std::sync::atomic::{AtomicU64, Ordering};
 
     pub(crate) static VAULT_TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -255,16 +255,18 @@ async fn definite_voice_prequeue_failure_keeps_exact_clip_then_queues_once() {
     let audio = rows[0].audio.as_ref().unwrap();
     assert_eq!(audio.mode, 3);
     let name = audio.stored_name.as_deref().unwrap();
-    let path = f
+    let mut file = f
         .state
         .lxmf
         .lock()
         .unwrap()
         .as_ref()
         .unwrap()
-        .get_received_file(name)
+        .open_received_file(name)
         .unwrap();
-    assert_eq!(std::fs::read(path).unwrap(), [0x42; 100]);
+    let mut held = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut held).unwrap();
+    assert_eq!(held, [0x42; 100]);
     // The clip is spent: a retry of the same send gets its message back, and
     // any other send of the clip fails.
     let again = send_lxmf_voice_message(

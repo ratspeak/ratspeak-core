@@ -24,12 +24,12 @@ use ratspeak_db::admission::{
 };
 use rns_crypto::sha::sha256;
 use rns_identity::persistence::{
-    durable_create_dir_all, durable_reconcile_hash, durable_remove, durable_write,
-    validate_durable_storage_directory,
+    durable_create_dir_all, durable_remove, durable_write, validate_durable_storage_directory,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
+use crate::vault::stored::{self, StoredFiles};
 use crate::{ActivityRequestFence, AppState, db, lxmf};
 
 fn jobs() -> &'static Arc<tokio::sync::RwLock<()>> {
@@ -673,15 +673,13 @@ fn cleanup_deleted_batch(
                     if protected_media.contains(&artifact.path) {
                         continue;
                     }
-                    data_dir
-                        .join("identities")
-                        .join(identity)
-                        .join("files")
-                        .join(name)
+                    std::path::PathBuf::from(name)
                 }
             };
             candidates.push((row, path));
         }
+        let files =
+            StoredFiles::at(&lxmf::identity_files_dir(data_dir, identity)).map_err(storage)?;
         // One read per kind for the whole batch.
         let named = |kind: DeletedArtifactKind| {
             candidates
@@ -704,12 +702,47 @@ fn cleanup_deleted_batch(
             }
             // durable_remove also renews the native deletion barrier when the
             // file is already absent after an interrupted previous attempt.
-            durable_remove(&path, &witness).map_err(storage)?;
+            match row.kind {
+                DeletedArtifactKind::Archive => durable_remove(&path, &witness).map(drop),
+                DeletedArtifactKind::Media => files.remove_durably(&row.artifact.path, &witness),
+            }
+            .map_err(storage)?;
             completed.push(row.id);
         }
     }
     store.complete_deleted_artifacts(guard, &completed)?;
     Ok((pending.last().unwrap().id, pending.len()))
+}
+
+/// Seal `identity`'s message archives that are still plain, one at a time so
+/// arriving messages never wait long.
+pub fn seal_archives(data_dir: &Path, identity: &str) -> std::io::Result<()> {
+    let root = data_dir
+        .join("identities")
+        .join(identity)
+        .join("propagation-admissions");
+    let entries = match std::fs::read_dir(&root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    stored::remove_abandoned(&root);
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().and_then(|end| end.to_str()) != Some("lxm")
+            || crate::vault::seal::is_sealed_file(&path).unwrap_or(true)
+        {
+            continue;
+        }
+        // The guard is what removing an archive takes, too.
+        let _guard = loop {
+            match try_reserve_admission() {
+                Ok(guard) => break guard,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        };
+        stored::seal_in_place(&path)?;
+    }
+    Ok(())
 }
 
 /// Messages whose delete has committed; their files are still on disk.
@@ -870,12 +903,15 @@ fn reconcile_intents(
                 .parent()
                 .ok_or(AdmissionDbError::MissingEffect)?
                 .join("files");
+            let files = StoredFiles::at(&files).map_err(storage)?;
             for file in &intent.media {
                 if media_owners.get(&file.name) == Some(&1)
                     && !store.references_media(identity, &file.name)?
-                    && files.join(&file.name).exists()
+                    && files.contains(&file.name)
                 {
-                    durable_remove(&files.join(&file.name), &witness).map_err(storage)?;
+                    files
+                        .remove_durably(&file.name, &witness)
+                        .map_err(storage)?;
                 }
             }
         }
@@ -1090,18 +1126,17 @@ fn verify_archive(
     if parent != root || path.file_name().is_none() {
         return Err(AdmissionDbError::MissingEffect);
     }
-    durable_reconcile_hash(path, hash, MessageDecodeLimits::default().max_wire_bytes)
+    stored::verify_small(path, hash, MessageDecodeLimits::default().max_wire_bytes)
         .map_err(storage)?;
     let media_dir = root
         .parent()
         .ok_or(AdmissionDbError::MissingEffect)?
         .join("files");
+    let media = StoredFiles::at(&media_dir).map_err(storage)?;
     for file in files {
-        let receipt = durable_reconcile_hash(&media_dir.join(&file.name), file.hash, file.length)
+        media
+            .verify(&file.name, file.hash, file.length)
             .map_err(storage)?;
-        if receipt.len() != file.length {
-            return Err(AdmissionDbError::MissingEffect);
-        }
     }
     Ok(())
 }
@@ -1239,12 +1274,15 @@ fn commit_message_with(
             return Err(AdmissionDbError::LedgerFull);
         }
         durable_write(&intent_path, intent_bytes.as_bytes()).map_err(storage)?;
-        durable_write(&archive_path, msg.wire_bytes()).map_err(storage)?;
+        stored::write_private(&archive_path, &mut msg.wire_bytes()).map_err(storage)?;
+        let files = StoredFiles::at(&files_dir).map_err(storage)?;
         for item in media
             .iter()
             .filter(|item| item.stored != db::ATTACHMENT_UNAVAILABLE_STORED_NAME)
         {
-            durable_write(&files_dir.join(&item.stored), item.bytes).map_err(storage)?;
+            files
+                .write_durably(&item.stored, item.bytes)
+                .map_err(storage)?;
         }
     }
     let mut already_stored = false;

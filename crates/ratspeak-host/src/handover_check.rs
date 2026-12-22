@@ -7,7 +7,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use ratspeak_runtime::vault::profile_key;
+
 use crate::db::{self, adoption};
+use crate::host::KeyFailure;
 use crate::profile_move::{has_file, plain_name};
 
 /// What a profile holds, as a check reads it.
@@ -24,6 +27,10 @@ pub struct Summary {
     /// Every file a message names that the profile holds.
     #[serde(default)]
     pub files: Vec<KeptFile>,
+    /// This phone has no key for the profile, named here: nothing in it was
+    /// counted, and a recovery phrase opens it where it arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<String>,
 }
 
 /// A message's attachment, image or voice memo, by its identity and stored name.
@@ -40,6 +47,8 @@ pub enum CheckError {
     Newer,
     /// It does not open, or fails `PRAGMA integrity_check` even reindexed.
     Damaged(String),
+    /// The device's keystore did not answer; the next try may do.
+    KeystoreUnavailable,
 }
 
 impl CheckError {
@@ -48,20 +57,33 @@ impl CheckError {
         match self {
             Self::Newer => "newer_schema",
             Self::Damaged(_) => "damaged",
+            Self::KeystoreUnavailable => "keystore_unavailable",
         }
     }
 }
 
 /// Read `root`'s profile; `integrity` also runs SQLite's full check.
 pub fn summarize(root: &Path, integrity: bool) -> Result<Summary, CheckError> {
+    let app_dir = root.join(".ratspeak");
+    let keys = ratspeak_runtime::has_identity_material(&app_dir);
     if let Err(error) = db::refuse_newer_database(root) {
-        return Err(if crate::host::is_newer_schema(&error) {
-            CheckError::Newer
-        } else {
-            CheckError::Damaged(error.to_string())
-        });
+        if crate::host::is_newer_schema(&error) {
+            return Err(CheckError::Newer);
+        }
+        let damaged = CheckError::Damaged(error.to_string());
+        return match crate::host::key_failure(&error) {
+            None => Err(damaged),
+            Some(KeyFailure::KeystoreUnavailable) => Err(CheckError::KeystoreUnavailable),
+            Some(KeyFailure::Lost) => match profile_key::name(&app_dir) {
+                Ok(Some(name)) => Ok(Summary {
+                    keys,
+                    locked: Some(name),
+                    ..Summary::default()
+                }),
+                _ => Err(damaged),
+            },
+        };
     }
-    let keys = ratspeak_runtime::has_identity_material(&root.join(".ratspeak"));
     let path = root.join(".ratspeak").join("ratspeak.db");
     match path.try_exists() {
         Ok(true) => {}
@@ -101,13 +123,21 @@ pub fn summarize(root: &Path, integrity: bool) -> Result<Summary, CheckError> {
         attachments: counts.attachments,
         keys,
         files,
+        locked: None,
     })
 }
 
 /// The served profile at `served_root` keeps everything the copy had: this
 /// build's schema, no count below the copy's (the host may have received more
-/// since), keys wherever the copy had them, and every file the copy held.
+/// since), keys wherever the copy had them, and every file the copy held. A
+/// copy that was locked must be the profile served now, open again.
 pub fn kept(copy: &Summary, served: &Summary, served_root: &Path) -> bool {
+    if let Some(name) = &copy.locked {
+        let served_name = profile_key::name(&served_root.join(".ratspeak"));
+        if served.locked.is_some() || served_name.ok().flatten().as_ref() != Some(name) {
+            return false;
+        }
+    }
     served.schema == adoption::CURRENT_SCHEMA
         && served.identities >= copy.identities
         && served.contacts >= copy.contacts
@@ -139,6 +169,7 @@ mod tests {
             attachments: 1,
             keys: true,
             files: Vec::new(),
+            locked: None,
         }
     }
 
@@ -190,6 +221,44 @@ mod tests {
         );
         assert_eq!(summarize(root.path(), true).unwrap().messages, 3);
         assert!(db::db::integrity_ok(&crate::db::cipher::open(&path).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn a_locked_copy_is_kept_only_once_the_same_profile_opens_again() {
+        use ratspeak_runtime::vault::opened::{self, KeystoreChoice};
+        let root = tempfile::tempdir().unwrap();
+        let app_dir = root.path().join(".ratspeak");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        opened::key_or_new(&app_dir, KeystoreChoice::File).unwrap();
+        let conn = db::cipher::open(app_dir.join("ratspeak.db")).unwrap();
+        conn.execute_batch("CREATE TABLE messages (id TEXT); INSERT INTO messages VALUES ('a');")
+            .unwrap();
+        drop(conn);
+        assert_eq!(
+            db::cipher::profile_encrypted(root.path()).unwrap(),
+            Some(true)
+        );
+        assert_eq!(summarize(root.path(), true).unwrap().messages, 1);
+
+        let device = app_dir.join("device.key");
+        let secret = std::fs::read(&device).unwrap();
+        std::fs::remove_file(&device).unwrap();
+        opened::forget(&app_dir);
+        let copy = summarize(root.path(), true).unwrap();
+        assert_eq!(copy.locked, profile_key::name(&app_dir).unwrap());
+        assert!(copy.locked.is_some() && copy.messages == 0);
+
+        let now = summary(adoption::CURRENT_SCHEMA, 1);
+        let locked = Summary {
+            locked: copy.locked.clone(),
+            ..now.clone()
+        };
+        assert!(!kept(&copy, &locked, root.path()), "still locked");
+        std::fs::write(&device, secret).unwrap();
+        assert_eq!(summarize(root.path(), true).unwrap().locked, None);
+        assert!(kept(&copy, &now, root.path()));
+        let other = tempfile::tempdir().unwrap();
+        assert!(!kept(&copy, &now, other.path()), "another profile");
     }
 
     #[test]

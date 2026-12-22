@@ -57,6 +57,7 @@ pub mod stamp_costs;
 pub mod state;
 mod storage_errors;
 pub mod transport_observation;
+pub use inbound_admission::seal_archives;
 pub use ratspeak_vault as vault;
 #[cfg(feature = "lxst-voice")]
 pub mod voice;
@@ -1176,7 +1177,7 @@ pub(crate) fn seed_identity_rns_config_from_app_private(
         );
         return;
     }
-    let source_content = match std::fs::read_to_string(&source) {
+    let source_content = match rns_config::read_config_file(&source) {
         Ok(content) => content,
         Err(_) => {
             tracing::warn!(
@@ -1187,7 +1188,7 @@ pub(crate) fn seed_identity_rns_config_from_app_private(
         }
     };
     let identity_content = rns_config::strip_legacy_default_auto_interface(&source_content);
-    if std::fs::write(&target, identity_content).is_err() {
+    if rns_config::write_config_file(&target, &identity_content).is_err() {
         tracing::warn!(
             reason = "write_config",
             "failed to seed identity Reticulum config from app-private config"
@@ -1874,19 +1875,11 @@ async fn lock_protected_session(state: Arc<AppState>, lock: state::AutoLock) {
 /// as recoverable hardware provisioning, so the restored identity matches the
 /// YubiKey-backed one. Hardware-independent — works on every platform.
 #[cfg(feature = "seed")]
-/// On the heap, so moving it never leaves a copy behind.
 pub fn derive_identity_key_from_phrase(
     phrase: &str,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
-    if !rns_ratkey::seed::validate_mnemonic(phrase) {
-        return Err("Invalid recovery phrase — expected 12 valid BIP-39 words".into());
-    }
-    let derived = rns_ratkey::seed::derive_identity(phrase)
-        .map_err(|e| format!("Could not derive identity: {e}"))?;
-    let mut key = zeroize::Zeroizing::new(vec![0u8; 64]);
-    key[..32].copy_from_slice(&derived.x25519_secret);
-    key[32..].copy_from_slice(&derived.ed25519_seed);
-    Ok(key)
+    vault::identity_text::key_from_phrase(phrase)
+        .ok_or_else(|| "Invalid recovery phrase — expected 12 valid BIP-39 words".into())
 }
 
 /// Generate a fresh recoverable identity: a new BIP-39 mnemonic + the 64-byte
@@ -5679,9 +5672,7 @@ fn remove_inbound_media_after_persistence_failure(
         if stored_name == db::ATTACHMENT_UNAVAILABLE_STORED_NAME {
             continue;
         }
-        if let Some(sanitized) = lxmf::sanitize_stored_file_name(stored_name) {
-            let _ = std::fs::remove_file(files_dir.join(sanitized));
-        }
+        lxmf::remove_stored_file(&files_dir, stored_name);
     }
 }
 
@@ -10448,15 +10439,17 @@ mod inbound_pipeline_tests {
             assert_eq!(emitter.count("lxmf_message"), 1);
             if valid {
                 let name = audio.stored_name.as_deref().unwrap();
-                let path = state
+                let mut file = state
                     .lxmf
                     .lock()
                     .unwrap()
                     .as_ref()
                     .unwrap()
-                    .get_received_file(name)
+                    .open_received_file(name)
                     .unwrap();
-                assert_eq!(std::fs::read(path).unwrap(), bytes);
+                let mut held = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut held).unwrap();
+                assert_eq!(held, bytes);
                 assert_eq!(
                     db::stored_audio_mode(&state.db, &identity, name).unwrap(),
                     3

@@ -27,6 +27,7 @@ mod orphan_call;
 pub mod process;
 pub mod profile_move;
 pub mod protect;
+pub use ratspeak_vault::recovery;
 pub mod registry;
 pub mod server;
 mod state_handle;

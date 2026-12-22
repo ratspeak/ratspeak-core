@@ -23,13 +23,14 @@ tracing = "0.1"
 [target.'cfg(target_os = "android")'.dependencies]
 hex = "0.4"
 jni = "0.19"
+ratspeak-vault = { path = "../ratspeak-vault", version = "1.0.2", features = ["keystore"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = "0.6"
 libc = "0.2"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
-ratspeak-vault = { path = "../ratspeak-vault", version = "1.0.2" }
+ratspeak-vault = { path = "../ratspeak-vault", version = "1.0.2", features = ["keystore"] }
 zeroize = "1"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

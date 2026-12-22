@@ -10,7 +10,7 @@ use rns_interface::rnode::RNodeStartupOptions;
 use rns_runtime::interface_factory::BleRNodeInterfaceConfig;
 use rns_runtime::lifecycle::ShutdownSignal;
 use rns_runtime::reticulum::{
-    self, InitOptions, InstanceMode, ReticulumHandle, StartupRNodeRuntime,
+    self, InitOptions, InstanceMode, ReadConfig, ReticulumHandle, StartupRNodeRuntime,
 };
 use rns_transport::messages::{
     TableSizesRpcEntry, TransportMessage, TransportQuery, TransportQueryResponse,
@@ -55,6 +55,7 @@ pub(crate) fn init_options(limits: &RuntimeLimits) -> InitOptions {
     // An unreachable server costs one connect timeout in all, not one each.
     options.start_interfaces_concurrently = true;
     options.hashlist_maxsize = limits.hashlist_maxsize;
+    options.read_config = ReadConfig(crate::rns_config::read_config_file);
     options
 }
 

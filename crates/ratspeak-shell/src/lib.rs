@@ -29,6 +29,7 @@ pub mod native_theme;
 pub mod notifier;
 pub mod old_app;
 pub mod preferences;
+pub mod recovery;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod tray;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -92,6 +93,11 @@ pub enum Blocked {
     ProfileInUse,
     /// The host refused a database from a newer version (`ratspeakd` exit 4).
     NewerDatabase,
+    /// The profile is encrypted and this device has no key for it, as after a
+    /// restored backup; a recovery phrase opens it.
+    KeyLost,
+    /// The device's keystore did not answer; trying again may work.
+    KeystoreUnavailable,
     /// Android and iOS: the user stopped the network service (iOS: its
     /// tunnel); it stays stopped. Desktop: Ratspeak Core was turned off
     /// (`.ratspeak-host.off`) and no host answers.
@@ -144,6 +150,8 @@ impl Blocked {
         match self {
             Self::ProfileInUse => "profile_in_use",
             Self::NewerDatabase => "newer_database",
+            Self::KeyLost => "key_lost",
+            Self::KeystoreUnavailable => "keystore_unavailable",
             Self::Stopped => "stopped",
             Self::NotAdded => "not_added",
             Self::Superseded => "superseded",
@@ -385,12 +393,14 @@ enum Seen {
 /// in a row, so a host between its lock and its record is not mistaken for one.
 #[cfg(any(not(target_os = "ios"), test))]
 fn lock_verdict(current: Option<Blocked>, seen: Seen, old_before: bool) -> Option<Option<Blocked>> {
-    const FROM_THE_PROFILE: [Blocked; 5] = [
+    const FROM_THE_PROFILE: [Blocked; 7] = [
         Blocked::ProfileInUse,
         Blocked::Adopting,
         Blocked::AdoptFailed,
         Blocked::LegacyProfile,
         Blocked::NewerDatabase,
+        Blocked::KeyLost,
+        Blocked::KeystoreUnavailable,
     ];
     // A computer's off marker is the profile's too; a phone's Stop is its service's.
     let from_the_profile = |blocked: Blocked| {
@@ -423,6 +433,8 @@ fn seen(data_root: &Path) -> Seen {
                 .and_then(|failure| match failure.reason.as_str() {
                     "newer_schema" => Some(Blocked::NewerDatabase),
                     "legacy_profile" => Some(Blocked::LegacyProfile),
+                    "key_lost" => Some(Blocked::KeyLost),
+                    "keystore_unavailable" => Some(Blocked::KeystoreUnavailable),
                     "no_space" | "adoption_failed" => Some(Blocked::AdoptFailed),
                     _ => None,
                 })
@@ -867,6 +879,8 @@ mod tests {
         let names = [
             Blocked::ProfileInUse,
             Blocked::NewerDatabase,
+            Blocked::KeyLost,
+            Blocked::KeystoreUnavailable,
             Blocked::Stopped,
             Blocked::NotAdded,
             Blocked::Storage,
@@ -884,9 +898,10 @@ mod tests {
             Blocked::Superseded,
         ]
         .map(Blocked::name);
-        assert_eq!(names[15], "restored");
+        assert_eq!(names[2..4], ["key_lost", "keystore_unavailable"]);
+        assert_eq!(names[17], "restored");
         assert_eq!(
-            names[7..12],
+            names[9..14],
             [
                 "not_set_up",
                 "starting",

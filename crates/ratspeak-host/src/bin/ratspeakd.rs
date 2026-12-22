@@ -1,17 +1,22 @@
 //! Ratspeak Core host process. Serves one profile (default: the app's data
 //! directory) until signalled or stopped by the network app.
 
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use ratspeak_api::Secret;
 use ratspeak_common::agreement;
 use ratspeak_host::HostLimits;
 use ratspeak_host::host::{
-    Host, HostOptions, adoption_failure, is_endpoint_too_long, is_legacy_profile, is_newer_schema,
-    is_profile_busy, is_schema_mismatch,
+    Host, HostOptions, KeyFailure, adoption_failure, is_endpoint_too_long, is_legacy_profile,
+    is_newer_schema, is_profile_busy, is_schema_mismatch, key_failure,
 };
 use ratspeak_host::main_thread::run_beside_main_loop;
+use ratspeak_host::recovery::RecoverError;
+use ratspeak_host::vault;
+use zeroize::Zeroizing;
 
 /// Distinct status so a launcher can tell "already running" from a failure.
 /// Under `--supervised` the run ends with success instead: a supervisor
@@ -39,6 +44,9 @@ const EXIT_TURNED_OFF: u8 = 8;
 /// schema not exactly this build's, or Ratspeak Core's agreement not
 /// accepted. Nothing was written.
 const EXIT_OFFLINE_REFUSED: u8 = 9;
+/// An encrypted profile this device has no key for, as after a restored
+/// backup: only `--recover` opens it.
+const EXIT_KEY_LOST: u8 = 10;
 
 /// How long the offline host waits for a messenger before it exits.
 const OFFLINE_IDLE: Duration = Duration::from_secs(30);
@@ -68,6 +76,7 @@ fn main() -> ExitCode {
     let mut core_agreement = false;
     let mut offline = false;
     let mut probe = false;
+    let mut recover = false;
     let mut limits = HostLimits::desktop();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -85,6 +94,7 @@ fn main() -> ExitCode {
             "--core-agreement" => core_agreement = true,
             "--offline" => offline = true,
             "--probe" => probe = true,
+            "--recover" => recover = true,
             // Unlisted: runs a desktop host within the iOS tunnel's limits, to measure it.
             "--limits" => match args.next().as_deref() {
                 Some("phone") => limits = HostLimits::phone_extension(),
@@ -102,7 +112,9 @@ fn main() -> ExitCode {
         (false, true) => return print_cli(Cli::Usage),
     };
     // No adoption and no agreement argument: Ratspeak launches it, not Core.
-    if mode != Mode::Full && (adopt || core_agreement || supervised) {
+    if (mode != Mode::Full || recover) && (adopt || core_agreement || supervised)
+        || (recover && mode != Mode::Full)
+    {
         return print_cli(Cli::Usage);
     }
     ratspeak_host::process::harden();
@@ -121,6 +133,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if recover {
+        tracing.shutdown();
+        return print_cli(Cli::Recovered(recover_profile(&data_root)));
+    }
     if mode == Mode::Probe {
         tracing.shutdown();
         return print_cli(Cli::Probe(ratspeak_host::offline::probe(
@@ -204,6 +220,7 @@ enum Cli {
     Version,
     Usage,
     Probe(ratspeak_host::offline::Probe),
+    Recovered(Result<(), RecoverError>),
     /// No app could reach a host on this profile; logs are often off.
     NoEndpoint,
 }
@@ -219,12 +236,20 @@ fn print_cli(answer: Cli) -> ExitCode {
         }
         Cli::Usage => {
             eprintln!(
-                "usage: ratspeakd [--data-dir PATH] [--wait SECS] [--supervised] [--adopt] [--core-agreement] [--version]\n       ratspeakd --offline [--probe] [--data-dir PATH]"
+                "usage: ratspeakd [--data-dir PATH] [--wait SECS] [--supervised] [--adopt] [--core-agreement] [--version]\n       ratspeakd --offline [--probe] [--data-dir PATH]\n       ratspeakd --recover [--data-dir PATH] < {{\"secret\": ..., \"pin\": ...}}"
             );
             ExitCode::from(2)
         }
         Cli::Probe(probe) => {
             println!("{}", serde_json::to_string(&probe).unwrap_or_default());
+            ExitCode::SUCCESS
+        }
+        Cli::Recovered(result) => {
+            let reason = result.err().map(RecoverError::reason);
+            println!(
+                "{}",
+                serde_json::json!({ "ok": reason.is_none(), "reason": reason })
+            );
             ExitCode::SUCCESS
         }
         Cli::NoEndpoint => {
@@ -234,6 +259,35 @@ fn print_cli(answer: Cli) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Open the profile with what a launcher writes to standard input, never an
+/// argument, which other programs could read. This program does it, so the
+/// keystore item it makes is its own.
+fn recover_profile(data_root: &Path) -> Result<(), RecoverError> {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        secret: Secret,
+        #[serde(default)]
+        pin: Option<Secret>,
+    }
+    const MAX_REQUEST_BYTES: usize = 2 * vault::MAX_IDENTITY_IMPORT_BYTES;
+    // Sized up front: a grown buffer would leave a copy behind.
+    let mut input = Zeroizing::new(Vec::with_capacity(MAX_REQUEST_BYTES + 1));
+    std::io::stdin()
+        .lock()
+        .take(MAX_REQUEST_BYTES as u64 + 1)
+        .read_to_end(&mut input)
+        .map_err(|_| RecoverError::Failed)?;
+    let request: Request = serde_json::from_slice(&input).map_err(|_| RecoverError::NotAKey)?;
+    ratspeak_host::recovery::recover(
+        data_root,
+        request.secret.expose(),
+        request.pin.as_ref().map(Secret::expose),
+        ratspeak_host::KeystoreChoice::for_apps(),
+    )?;
+    let _ = ratspeak_ipc::owner::remove_failure(data_root);
+    Ok(())
 }
 
 /// `wait` lets a restart hand over: a stopping host still owns the profile
@@ -322,6 +376,13 @@ async fn run(
                 );
                 return refused(EXIT_ADOPTION_FAILED);
             }
+            Err(error) if key_failure(&error) == Some(KeyFailure::Lost) => {
+                tracing::error!(
+                    reason = "key_lost",
+                    "this device has no key for the profile; --recover opens it"
+                );
+                return refused(EXIT_KEY_LOST);
+            }
             Err(error) if is_schema_mismatch(&error) => {
                 tracing::info!(
                     reason = "schema",
@@ -365,7 +426,7 @@ fn core_agreed() -> bool {
 }
 
 /// The profile's holder is a live offline host.
-fn offline_host_holds(data_root: &std::path::Path) -> bool {
+fn offline_host_holds(data_root: &Path) -> bool {
     matches!(
         ratspeak_ipc::owner::holder(data_root),
         Ok(ratspeak_ipc::owner::Holder::Host(record))
@@ -374,7 +435,7 @@ fn offline_host_holds(data_root: &std::path::Path) -> bool {
 }
 
 /// Ask the offline host to give the profile back, as the CLI (same-user trust).
-async fn ask_offline_host_to_yield(data_root: &std::path::Path) {
+async fn ask_offline_host_to_yield(data_root: &Path) {
     use ratspeak_ipc_client::HostClient;
     let endpoint = ratspeak_ipc::Endpoint::for_data_root(data_root);
     let asked = tokio::time::timeout(Duration::from_secs(2), async {

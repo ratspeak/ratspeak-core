@@ -4,7 +4,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Every identity and message lives here, so uninstalling offers to keep them (Android 10+).
-         The agent keeps the XML rules and holds back keys stored in the clear from unencrypted backups. -->
+         The agent keeps the XML rules and holds back what opens the profile from unencrypted backups. -->
     <application
         android:allowBackup="true"
         android:backupAgent="org.ratspeak.core.app.RatspeakCoreBackupAgent"
@@ -17,5 +17,8 @@
         android:label="@string/network_app_name"
         android:theme="@style/Theme.RatspeakCore"
         android:usesCleartextTraffic="false"
-        tools:targetApi="29" />
+        tools:targetApi="29">
+        <!-- Ratspeak hands an encrypted profile only to a Ratspeak Core that opens one (RatspeakWindowPolicy). -->
+        <meta-data android:name="org.ratspeak.core.ENCRYPTED_PROFILES" android:value="true" />
+    </application>
 </manifest>

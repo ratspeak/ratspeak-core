@@ -17,7 +17,7 @@ use jni::sys::{jboolean, jint, jlong, jobjectArray};
 use ratspeak_host::handover_check;
 use ratspeak_host::host::{
     Host, HostError, HostOptions, PROFILE_ENTRIES, adoption_failure, is_newer_schema,
-    is_profile_busy, is_schema_mismatch,
+    is_profile_busy, is_schema_mismatch, key_failure,
 };
 use ratspeak_host::mobile_platform::{
     MobilePlatformBridge, NativeBleRnodeDisconnect, NativeBleRnodeRequest,
@@ -345,7 +345,8 @@ pub extern "system" fn Java_org_ratspeak_android_RatspeakHost_nativeKeeps(
         return 0;
     };
     let root = std::path::Path::new(&root);
-    match handover_check::summarize(root, false) {
+    // A copy that was locked was never checked, so the served profile is, whole.
+    match handover_check::summarize(root, copy.locked.is_some()) {
         Ok(served) => handover_check::kept(&copy, &served, root).into(),
         Err(error) => {
             tracing::warn!(
@@ -470,6 +471,8 @@ fn failure_reason(error: &HostError) -> String {
         "newer_schema".into()
     } else if is_schema_mismatch(error) {
         "schema".into()
+    } else if let Some(key) = key_failure(error) {
+        key.reason().into()
     } else if let Some(failure) = adoption_failure(error) {
         match failure.short_by() {
             Some(bytes) => format!("{}:{bytes}", failure.reason()),

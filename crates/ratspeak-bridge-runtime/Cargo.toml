@@ -15,6 +15,7 @@ phone = ["ratspeak-bridge/phone"]
 ratspeak-api = { workspace = true }
 ratspeak-bridge = { workspace = true }
 ratspeak-common = { workspace = true }
+ratspeak-vault = { workspace = true, features = ["keystore"] }
 
 rns-crypto = { workspace = true }
 rns-identity = { workspace = true }

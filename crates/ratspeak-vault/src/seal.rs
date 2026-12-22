@@ -38,6 +38,41 @@ impl SealKey {
     }
 }
 
+/// What ends a sealed file's name.
+const NAME_END: &str = ".sealed";
+const NAME_LEN: usize = 32;
+
+impl SealKey {
+    /// What the file stored as `name` is called in its folder: the same every
+    /// time, and nothing to anyone without the key.
+    pub fn name(&self, name: &str) -> String {
+        let purpose = [b"ratspeak/file-name/v1\0", name.as_bytes()].concat();
+        let bytes = hkdf::hkdf_sha256(NAME_LEN / 2, &*self.0, None, Some(&purpose))
+            .expect("a short HKDF output length");
+        format!("{}{NAME_END}", hex::encode(&bytes[..]))
+    }
+}
+
+/// Whether [`SealKey::name`] could have made `name`.
+pub fn is_sealed_name(name: &str) -> bool {
+    name.strip_suffix(NAME_END).is_some_and(|hex| {
+        hex.len() == NAME_LEN && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// The most `len` bytes grow by once sealed.
+pub fn overhead(len: usize) -> usize {
+    HEADER_LEN + (len / PIECE_LEN + 1) * TAG_LEN
+}
+
+/// What a sealed file of `size` bytes holds; `None` for a size none has.
+pub fn contents_len(size: u64) -> Option<u64> {
+    let body = size.checked_sub(HEADER_LEN as u64)?;
+    let pieces = body.div_ceil((PIECE_LEN + TAG_LEN) as u64);
+    body.checked_sub(pieces * TAG_LEN as u64)
+        .filter(|_| pieces > 0)
+}
+
 impl std::fmt::Debug for SealKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("SealKey(..)")
@@ -158,12 +193,7 @@ impl<R: Read + Seek> SealedReader<R> {
         }
         let mut salt = [0; SALT_LEN];
         salt.copy_from_slice(&header[MAGIC.len()..]);
-        let body = size - HEADER_LEN as u64;
-        let pieces = body.div_ceil((PIECE_LEN + TAG_LEN) as u64);
-        let len = body
-            .checked_sub(pieces * TAG_LEN as u64)
-            .filter(|_| pieces > 0)
-            .ok_or_else(damaged)?;
+        let len = contents_len(size).ok_or_else(damaged)?;
         let mut reader = Self {
             from,
             cipher: key.file(&salt)?,
@@ -173,7 +203,7 @@ impl<R: Read + Seek> SealedReader<R> {
             held: None,
         };
         // The last piece proves the length, whatever is read afterwards.
-        reader.load(pieces - 1)?;
+        reader.load(len.saturating_sub(1) / PIECE_LEN as u64)?;
         Ok(reader)
     }
 
@@ -249,8 +279,7 @@ impl<R: Read + Seek> Seek for SealedReader<R> {
 
 /// `contents` as a sealed file's bytes.
 pub fn seal(contents: &[u8], key: &SealKey) -> io::Result<Vec<u8>> {
-    let pieces = contents.len() / PIECE_LEN + 1;
-    let out = Vec::with_capacity(HEADER_LEN + contents.len() + pieces * TAG_LEN);
+    let out = Vec::with_capacity(contents.len() + overhead(contents.len()));
     let mut writer = SealedWriter::new(out, key)?;
     writer.write_all(contents)?;
     writer.finish()

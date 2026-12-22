@@ -244,6 +244,7 @@ class RatspeakHostPolicyTest {
             RatspeakHostPolicy.failureText(RatspeakHost.REASON_MISSING_NATIVE),
         )
         assertEquals("Update Ratspeak first", RatspeakHostPolicy.failureText(RatspeakHost.REASON_UPDATE_MESSENGER))
+        assertEquals("Open Ratspeak Core and enter your recovery phrase", RatspeakHostPolicy.failureText(RatspeakHost.REASON_KEY_LOST))
         assertEquals(
             "Not enough space to move your data. Free up space, then open Ratspeak Core",
             RatspeakHostPolicy.failureText("no_space:1500000000"),

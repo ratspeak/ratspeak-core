@@ -12,6 +12,8 @@ use ratspeak_api::identity::{GetHandover, HandoverCode, ImportHandover};
 use ratspeak_host::embedded::{self, EmbeddedHost, Phase};
 use ratspeak_host::host::{Host, PROFILE_ENTRIES};
 use ratspeak_host::profile_move::{self, INCOMING, RECEIPT};
+use ratspeak_host::vault::opened;
+use ratspeak_host::vault::stored::{self, StoredFiles};
 use ratspeak_host::{HostLimits, HostOptions};
 use ratspeak_ipc::Endpoint;
 use ratspeak_ipc_client::{ClientKind, HostClient, Incoming, codes};
@@ -705,16 +707,13 @@ async fn ratspeaks_identities_join_the_networks_and_a_duplicate_merges() {
         Some([1; 16])
     );
     let sams = network_root.path().join(".ratspeak/identities").join(&sam);
+    let ring = |dir: &Path| {
+        let ring = ratspeak_runtime::lxmf::read_ratchets(dir).unwrap().unwrap();
+        ring.private_keys().to_vec()
+    };
     assert_eq!(
-        fs::read(sams.join("ratchets/ring")).unwrap(),
-        fs::read(
-            later_copy
-                .path()
-                .join(".ratspeak/identities")
-                .join(&sam)
-                .join("ratchets/ring")
-        )
-        .unwrap()
+        ring(&sams),
+        ring(&later_copy.path().join(".ratspeak/identities").join(&sam))
     );
     assert!(
         network_root
@@ -759,13 +758,10 @@ async fn ratspeaks_identities_join_the_networks_and_a_duplicate_merges() {
     store(network_root.path(), &sam)
         .remember_ticket(&later, now + 600.0, &[4; 16])
         .unwrap();
-    let (copy_ring, _) = rns_identity::ratchet::RatchetRing::load(
-        &later_copy
-            .path()
-            .join(".ratspeak/identities")
-            .join(&sam)
-            .join("ratchets/ring"),
+    let copy_ring = ratspeak_runtime::lxmf::read_ratchets(
+        &later_copy.path().join(".ratspeak/identities").join(&sam),
     )
+    .unwrap()
     .unwrap();
     let copy_keys = copy_ring.private_keys().to_vec();
     assert!(!copy_keys.is_empty());
@@ -808,7 +804,10 @@ async fn ratspeaks_identities_join_the_networks_and_a_duplicate_merges() {
         Some([4; 16]),
         "ours was later"
     );
-    let imported_keys = fs::read(sams.join("ratchets/imported")).unwrap();
+    let imported_keys =
+        ratspeak_host::vault::stored::read_small(&sams.join("ratchets/imported"), 64 * 1024)
+            .unwrap()
+            .unwrap();
     for key in &copy_keys {
         assert!(
             imported_keys.chunks_exact(32).any(|kept| kept == key),
@@ -1014,6 +1013,74 @@ async fn a_handed_over_profile_that_does_not_open_leaves_no_receipt() {
     host.stop().await;
 }
 
+// Restored without its device key and then handed over: it stays with the
+// network, where its recovery phrase opens it, and only then is received.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_locked_profile_is_taken_and_received_once_its_phrase_opens_it() {
+    let _runtime = RUNTIME.lock().await;
+    let (ratspeak, sam) = ratspeak_profile("Sam").await;
+    let app_dir = ratspeak.path().join(".ratspeak");
+    let seed = app_dir.join("identities").join(&sam).join("identity.seed");
+    let phrase = stored::read_small(&seed, 4096).unwrap().expect("a phrase");
+    let phrase = String::from_utf8(phrase.to_vec()).unwrap();
+    fs::remove_file(app_dir.join("device.key")).unwrap();
+    opened::forget(&app_dir);
+
+    let network_root = tempfile::tempdir().unwrap();
+    start(network_root.path(), true).await.stop().await;
+    assert!(profile_move::move_into(ratspeak.path(), network_root.path()).unwrap());
+    // Every start fails the same way until the phrase is typed.
+    for _ in 0..2 {
+        let failed = Host::start_with_options(
+            network_root.path().to_path_buf(),
+            "test",
+            HostLimits::desktop(),
+            HostOptions {
+                adopt_handover: true,
+                ..HostOptions::at(Endpoint::for_data_root(network_root.path()))
+            },
+        )
+        .await;
+        assert!(failed.is_err());
+        let failure = ratspeak_ipc::owner::read_failure(network_root.path()).unwrap();
+        assert_eq!(failure.reason, "key_lost");
+        assert!(
+            profile_move::receipt(network_root.path())
+                .unwrap()
+                .is_none()
+        );
+    }
+    // As an app's own host does once a start has failed.
+    ratspeak_host::embedded::release_once_gone(network_root.path(), &std::sync::Weak::new());
+    let recover = |phrase: &str| {
+        ratspeak_host::recovery::recover(
+            network_root.path(),
+            phrase,
+            None,
+            ratspeak_host::KeystoreChoice::File,
+        )
+    };
+    let other = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    assert_eq!(
+        recover(other),
+        Err(ratspeak_host::recovery::RecoverError::NoSuchIdentity)
+    );
+    recover(&phrase).unwrap();
+    let host = start(network_root.path(), true).await;
+    assert!(
+        profile_move::receipt(network_root.path())
+            .unwrap()
+            .unwrap()
+            .whole
+    );
+    assert!(!network_root.path().join(INCOMING).exists());
+    assert_eq!(
+        messages(&host, &sam),
+        [format!("{}:from Ratspeak", "01".repeat(32))]
+    );
+    host.stop().await;
+}
+
 /// The interfaces in `config_dir`'s config by name, and whether each is on.
 fn saved_interfaces(config_dir: &Path) -> Vec<(String, bool)> {
     let ifaces = ratspeak_host::rns_config::get_all_interfaces(config_dir);
@@ -1188,8 +1255,8 @@ fn ratspeaks_summary_reads_a_1x_profile_without_writing_and_names_no_keys() {
     );
 }
 
-fn read(path: &Path) -> Vec<u8> {
-    fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+fn stored(dir: &Path, name: &str) -> Vec<u8> {
+    StoredFiles::at(dir).unwrap().read(name).unwrap()
 }
 
 /// A merge brings what an add would: the files its messages name (never
@@ -1305,7 +1372,10 @@ async fn a_merge_keeps_files_threads_calls_and_queued_sends() {
     assert_eq!(copy.files.len(), 5, "{copy:?}");
 
     // A file that cannot arrive keeps the identity staged.
-    fs::create_dir_all(ours.join("files/doc.bin")).unwrap();
+    let blocked = StoredFiles::at(&ours.join("files"))
+        .unwrap()
+        .path("doc.bin");
+    fs::create_dir_all(&blocked).unwrap();
     assert!(profile_move::move_into(later_copy.path(), network_root.path()).unwrap());
     let imported = network
         .invoke(&ImportHandover { switch_to: false })
@@ -1314,7 +1384,7 @@ async fn a_merge_keeps_files_threads_calls_and_queued_sends() {
     assert_eq!(imported.results[0].result, HandoverCode::Failed);
     assert!(!imported.received);
     assert!(!network_root.path().join(RECEIPT).exists());
-    fs::remove_dir(ours.join("files/doc.bin")).unwrap();
+    fs::remove_dir(&blocked).unwrap();
     let imported = network
         .invoke(&ImportHandover { switch_to: false })
         .await
@@ -1322,16 +1392,16 @@ async fn a_merge_keeps_files_threads_calls_and_queued_sends() {
     assert_eq!(imported.results[0].result, HandoverCode::Merged);
     assert!(imported.received);
 
-    assert_eq!(read(&ours.join("files/doc.bin")), b"document");
-    assert_eq!(read(&ours.join("files/photo.jpg")), b"photo");
-    assert_eq!(read(&ours.join("files/memo.ogg")), b"memo");
+    assert_eq!(stored(&ours.join("files"), "doc.bin"), b"document");
+    assert_eq!(stored(&ours.join("files"), "photo.jpg"), b"photo");
+    assert_eq!(stored(&ours.join("files"), "memo.ogg"), b"memo");
     assert_eq!(
-        read(&ours.join("files/kept.bin")),
+        stored(&ours.join("files"), "kept.bin"),
         b"ours",
         "never replaced"
     );
     assert_eq!(
-        read(&network_root.path().join(".ratspeak/files/legacy.bin")),
+        stored(&network_root.path().join(".ratspeak/files"), "legacy.bin"),
         b"legacy"
     );
     let merged = |host: &Host| {
@@ -1390,7 +1460,10 @@ async fn a_merge_keeps_files_threads_calls_and_queued_sends() {
     // Ratspeak's copy goes only while every file it held is here.
     let served = handover_check::summarize(network_root.path(), false).unwrap();
     assert!(handover_check::kept(&copy, &served, network_root.path()));
-    fs::remove_file(ours.join("files/photo.jpg")).unwrap();
+    StoredFiles::at(&ours.join("files"))
+        .unwrap()
+        .remove("photo.jpg")
+        .unwrap();
     assert!(!handover_check::kept(&copy, &served, network_root.path()));
     drop(network);
     host.stop().await;

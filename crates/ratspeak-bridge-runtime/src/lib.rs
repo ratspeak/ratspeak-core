@@ -45,8 +45,7 @@ pub const SETTINGS_KEY: &str = "bridge.v1";
 /// The computer's destination: `ratspeak.bridge`, IN SINGLE.
 pub const APP_NAME: &str = "ratspeak.bridge";
 
-/// Where a profile keeps its bridge identity: a raw Reticulum identity file
-/// beside the others, mode 0600.
+/// Where a profile keeps its bridge identity, sealed like its other keys.
 pub fn identity_path(rns_config_dir: &Path) -> PathBuf {
     rns_config_dir
         .join("storage")
@@ -730,13 +729,13 @@ fn phone_name(name: Option<&str>) -> String {
 
 fn load_or_create_identity(path: &Path) -> std::io::Result<Identity> {
     if path.exists() {
-        return Identity::from_file(path).map_err(std::io::Error::other);
+        return ratspeak_vault::read_identity(path).map_err(std::io::Error::other);
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let identity = Identity::new();
-    identity.to_file(path).map_err(std::io::Error::other)?;
+    ratspeak_vault::write_identity_key(path, &identity).map_err(std::io::Error::other)?;
     Ok(identity)
 }
 

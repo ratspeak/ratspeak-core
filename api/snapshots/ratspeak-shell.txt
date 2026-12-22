@@ -136,10 +136,11 @@ pub ratspeak_shell::ios_group::MessengerState::schema: core::option::Option<i64>
 pub ratspeak_shell::ios_group::MessengerState::version: alloc::string::String
 pub struct ratspeak_shell::ios_group::PublishedBuild
 pub ratspeak_shell::ios_group::PublishedBuild::api: core::option::Option<alloc::string::String>
+pub ratspeak_shell::ios_group::PublishedBuild::encrypted: bool
 pub ratspeak_shell::ios_group::PublishedBuild::schema_max: core::option::Option<i64>
 pub ratspeak_shell::ios_group::PublishedBuild::version: core::option::Option<alloc::string::String>
 impl ratspeak_shell::ios_group::PublishedBuild
-pub fn ratspeak_shell::ios_group::PublishedBuild::opens(&self, core::option::Option<i64>) -> bool
+pub fn ratspeak_shell::ios_group::PublishedBuild::opens(&self, core::option::Option<i64>, bool) -> bool
 pub fn ratspeak_shell::ios_group::PublishedBuild::parse(&[u8]) -> Self
 pub struct ratspeak_shell::ios_group::Received
 pub ratspeak_shell::ios_group::Received::identities: alloc::vec::Vec<alloc::string::String>
@@ -195,6 +196,9 @@ pub fn ratspeak_shell::preferences::read<R: tauri::Runtime>(&tauri::app::AppHand
 pub fn ratspeak_shell::preferences::read_file(core::option::Option<&std::path::Path>) -> serde_json::value::Value
 pub fn ratspeak_shell::preferences::write<R: tauri::Runtime>(&tauri::app::AppHandle<R>, &str, serde_json::value::Value) -> core::result::Result<(), ratspeak_shell::ShellError>
 pub fn ratspeak_shell::preferences::write_file(&std::path::Path, &str, serde_json::value::Value) -> core::io::error::Result<()>
+pub mod ratspeak_shell::recovery
+pub async fn ratspeak_shell::recovery::recover(&std::path::Path, &std::path::Path, ratspeak_api::Secret, core::option::Option<ratspeak_api::Secret>) -> core::result::Result<(), ratspeak_shell::ShellError>
+pub fn ratspeak_shell::recovery::refused(&str) -> ratspeak_shell::ShellError
 pub mod ratspeak_shell::tray
 pub const ratspeak_shell::tray::PREFERENCE: &str
 pub const ratspeak_shell::tray::SWITCHABLE: bool
@@ -228,6 +232,8 @@ pub ratspeak_shell::Blocked::Adopting
 pub ratspeak_shell::Blocked::Failed
 pub ratspeak_shell::Blocked::Handover
 pub ratspeak_shell::Blocked::Incomplete
+pub ratspeak_shell::Blocked::KeyLost
+pub ratspeak_shell::Blocked::KeystoreUnavailable
 pub ratspeak_shell::Blocked::LegacyProfile
 pub ratspeak_shell::Blocked::Moving
 pub ratspeak_shell::Blocked::NewerDatabase

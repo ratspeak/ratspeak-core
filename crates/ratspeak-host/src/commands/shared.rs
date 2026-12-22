@@ -213,14 +213,14 @@ pub(crate) fn remove_stored_file_refs(
         if file_ref.is_empty() {
             continue;
         }
-        let Some(sanitized) = ratspeak_runtime::lxmf::sanitize_stored_file_name(&file_ref) else {
+        if ratspeak_runtime::lxmf::sanitize_stored_file_name(&file_ref).is_none() {
             tracing::warn!(
                 reason = "unsafe_stored_name",
                 "skipping unsafe stored attachment path"
             );
             continue;
-        };
-        std::fs::remove_file(files_dir.join(sanitized)).ok();
+        }
+        ratspeak_runtime::lxmf::remove_stored_file(files_dir, &file_ref);
     }
 }
 

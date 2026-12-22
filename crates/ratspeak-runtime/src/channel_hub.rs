@@ -6077,7 +6077,7 @@ pub fn existing_hub_destination_hash(path: &std::path::Path) -> Result<Option<St
     if !path.exists() {
         return Ok(None);
     }
-    let identity = Identity::from_file(path).map_err(|error| error.to_string())?;
+    let identity = crate::vault::read_identity(path).map_err(|error| error.to_string())?;
     Ok(Some(hex::encode(Destination::hash_from_name_and_identity(
         rrc::RRC_HUB_ASPECT,
         Some(&identity.hash),
@@ -6086,15 +6086,13 @@ pub fn existing_hub_destination_hash(path: &std::path::Path) -> Result<Option<St
 
 pub fn load_or_create_hub_identity(path: &std::path::Path) -> Result<Identity, String> {
     if path.exists() {
-        return Identity::from_file(path).map_err(|error| error.to_string());
+        return crate::vault::read_identity(path).map_err(|error| error.to_string());
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     let identity = Identity::new();
-    // to_file goes through atomic_write, which already creates 0600 and
-    // fsyncs with a read-back verify.
-    identity.to_file(path).map_err(|error| error.to_string())?;
+    crate::vault::write_identity_key(path, &identity).map_err(|error| error.to_string())?;
     Ok(identity)
 }
 

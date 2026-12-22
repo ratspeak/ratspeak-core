@@ -197,6 +197,14 @@ fn outbox(root: &Path) -> Vec<(String, String)> {
     .collect()
 }
 
+/// The name `stored` has in its identity's folder.
+fn fs_name(identities: &Path, stored: &str) -> String {
+    let path = ratspeak_vault::stored::StoredFiles::at(identities)
+        .unwrap()
+        .path(stored);
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_offline_session_writes_only_storage_and_refuses_the_network() {
     let home = agreed_home();
@@ -303,8 +311,9 @@ async fn an_offline_session_writes_only_storage_and_refuses_the_network() {
     assert_eq!(rows[1].1, "attachment");
     let files = root.join(".ratspeak/identities");
     let kept = tree(&files, &|_| false);
+    let on_disk = fs_name(&files, &stored);
     assert!(
-        kept.keys().any(|path| path.ends_with(&stored)),
+        kept.keys().any(|path| path.ends_with(&on_disk)),
         "{stored} is not in the identity's files: {:?}",
         kept.keys()
             .filter(|path| path.to_string_lossy().contains("/files/"))

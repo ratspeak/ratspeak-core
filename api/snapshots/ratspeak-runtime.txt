@@ -4,6 +4,7 @@ pub use ratspeak_runtime::config
 pub use ratspeak_runtime::db
 pub use ratspeak_runtime::is_ble_peer_interface
 pub use ratspeak_runtime::static_nodes
+pub use ratspeak_runtime::vault
 pub mod ratspeak_runtime::activity
 pub mod ratspeak_runtime::activity::producer
 pub use ratspeak_runtime::activity::producer::WakeCause
@@ -1470,7 +1471,7 @@ pub fn ratspeak_runtime::lxmf::DeliveryProfile::parse(&str) -> core::option::Opt
 pub enum ratspeak_runtime::lxmf::IdentityImportError
 pub ratspeak_runtime::lxmf::IdentityImportError::Exists
 pub ratspeak_runtime::lxmf::IdentityImportError::InvalidKey(alloc::string::String)
-pub ratspeak_runtime::lxmf::IdentityImportError::Phrase(ratspeak_runtime::vault::VaultError)
+pub ratspeak_runtime::lxmf::IdentityImportError::Phrase(ratspeak_vault::VaultError)
 pub ratspeak_runtime::lxmf::IdentityImportError::Storage(alloc::string::String)
 pub enum ratspeak_runtime::lxmf::LxmfDeliveryProgressKind
 pub ratspeak_runtime::lxmf::LxmfDeliveryProgressKind::AwaitingProof
@@ -1634,12 +1635,11 @@ pub fn ratspeak_runtime::lxmf::LxmfManager::encrypt_with_ratchet(&self, &str, &[
 pub fn ratspeak_runtime::lxmf::LxmfManager::export_identity(&self, &str) -> core::option::Option<zeroize::Zeroizing<alloc::vec::Vec<u8>>>
 pub fn ratspeak_runtime::lxmf::LxmfManager::files_dir(&self) -> std::path::PathBuf
 pub fn ratspeak_runtime::lxmf::LxmfManager::get_propagation_status(&self) -> ratspeak_runtime::lxmf::LxmfPropagationStatus
-pub fn ratspeak_runtime::lxmf::LxmfManager::get_received_file(&self, &str) -> core::option::Option<std::path::PathBuf>
 pub fn ratspeak_runtime::lxmf::LxmfManager::has_live_direct_route(&self, [u8; 16], f64) -> bool
 pub fn ratspeak_runtime::lxmf::LxmfManager::hide_conversation(&self, &str, &ratspeak_db::db::DbPool, &str)
 pub fn ratspeak_runtime::lxmf::LxmfManager::import_identity(&self, &[u8], &str, &ratspeak_db::db::DbPool) -> core::result::Result<(alloc::string::String, alloc::string::String), alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn ratspeak_runtime::lxmf::LxmfManager::import_identity_to_data_dir(&std::path::Path, &[u8], &str, &ratspeak_db::db::DbPool) -> core::result::Result<(alloc::string::String, alloc::string::String), alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
-pub fn ratspeak_runtime::lxmf::LxmfManager::import_identity_with_phrase(&std::path::Path, &[u8], core::option::Option<(&str, &ratspeak_runtime::vault::VaultJob)>, &str, &ratspeak_db::db::DbPool) -> core::result::Result<(alloc::string::String, alloc::string::String), ratspeak_runtime::lxmf::IdentityImportError>
+pub fn ratspeak_runtime::lxmf::LxmfManager::import_identity_with_phrase(&std::path::Path, &[u8], core::option::Option<(&str, &ratspeak_vault::VaultJob)>, &str, &ratspeak_db::db::DbPool) -> core::result::Result<(alloc::string::String, alloc::string::String), ratspeak_runtime::lxmf::IdentityImportError>
 pub fn ratspeak_runtime::lxmf::LxmfManager::inbound_source_public_key(&self, &[u8; 16]) -> core::option::Option<[u8; 64]>
 pub fn ratspeak_runtime::lxmf::LxmfManager::install_destination_stamp(&mut self, &[u8; 16], rns_runtime::destination_stamper::DestinationStamp)
 pub fn ratspeak_runtime::lxmf::LxmfManager::install_download_haves(&mut self, [u8; 16], [u8; 16], alloc::vec::Vec<lxmf_core::admission::DurableHave>) -> bool
@@ -1649,12 +1649,13 @@ pub fn ratspeak_runtime::lxmf::LxmfManager::is_destination_known(&self, &str) ->
 pub fn ratspeak_runtime::lxmf::LxmfManager::known_identities_blob(&self) -> alloc::vec::Vec<u8>
 pub fn ratspeak_runtime::lxmf::LxmfManager::known_identities_dirty(&self) -> bool
 pub fn ratspeak_runtime::lxmf::LxmfManager::known_identities_snapshot(&self) -> ratspeak_runtime::lxmf::KnownIdentitiesSnapshot
-pub fn ratspeak_runtime::lxmf::LxmfManager::list_received_files(&self) -> alloc::vec::Vec<ratspeak_api::messaging::ReceivedFile>
+pub fn ratspeak_runtime::lxmf::LxmfManager::list_received_files(&self, alloc::vec::Vec<alloc::string::String>) -> alloc::vec::Vec<ratspeak_api::messaging::ReceivedFile>
 pub fn ratspeak_runtime::lxmf::LxmfManager::live_delivery(&self, &[u8; 32]) -> core::option::Option<ratspeak_runtime::lxmf::LiveDelivery>
 pub fn ratspeak_runtime::lxmf::LxmfManager::load_or_create(&std::path::Path, core::option::Option<&str>, core::option::Option<ratspeak_api::Secret>) -> core::result::Result<Self, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn ratspeak_runtime::lxmf::LxmfManager::load_stored_destination_stamps(&mut self)
 pub fn ratspeak_runtime::lxmf::LxmfManager::note_pending_direct_backchannel(&mut self, [u8; 16], [u8; 16])
 pub fn ratspeak_runtime::lxmf::LxmfManager::nudge_propagation_check(&mut self)
+pub fn ratspeak_runtime::lxmf::LxmfManager::open_received_file(&self, &str) -> core::option::Option<ratspeak_vault::stored::Contents>
 pub fn ratspeak_runtime::lxmf::LxmfManager::outbound_ratchet_targets(&self) -> alloc::vec::Vec<[u8; 16]>
 pub fn ratspeak_runtime::lxmf::LxmfManager::outbox_send_size(&ratspeak_db::db::OutboxRow) -> core::option::Option<usize>
 pub fn ratspeak_runtime::lxmf::LxmfManager::path_index_revision(&self) -> u64
@@ -1832,12 +1833,15 @@ pub fn ratspeak_runtime::lxmf::initialize_storage_namespace(&std::path::Path) ->
 pub fn ratspeak_runtime::lxmf::lxmf_compression_support_db_value(lxmf_core::handlers::CompressionSupport) -> core::option::Option<&'static str>
 pub fn ratspeak_runtime::lxmf::lxmf_compression_support_db_value_from_app_data(&[u8]) -> core::option::Option<&'static str>
 pub fn ratspeak_runtime::lxmf::merge_imported_ratchets(&std::path::Path, &[[u8; 32]]) -> core::io::error::Result<()>
+pub fn ratspeak_runtime::lxmf::open_stored_file(&std::path::Path, &str) -> core::option::Option<ratspeak_vault::stored::Contents>
 pub fn ratspeak_runtime::lxmf::ratspeak_capability_services_from_app_data(&[u8]) -> alloc::vec::Vec<&'static str>
 pub fn ratspeak_runtime::lxmf::ratspeak_chat_custom_fields(&ratspeak_runtime::lxmf::RatspeakChatExtension) -> core::option::Option<alloc::vec::Vec<(u8, alloc::vec::Vec<u8>)>>
 pub fn ratspeak_runtime::lxmf::ratspeak_status_from_app_data(&[u8]) -> core::option::Option<alloc::string::String>
-pub fn ratspeak_runtime::lxmf::received_file_in(&std::path::Path, &str) -> core::option::Option<std::path::PathBuf>
+pub fn ratspeak_runtime::lxmf::read_ratchets(&std::path::Path) -> core::io::error::Result<core::option::Option<rns_identity::ratchet::RatchetRing>>
 pub fn ratspeak_runtime::lxmf::remove_earlier_received_ratchets(&std::path::Path, &str) -> core::io::error::Result<()>
+pub fn ratspeak_runtime::lxmf::remove_stored_file(&std::path::Path, &str)
 pub fn ratspeak_runtime::lxmf::sanitize_stored_file_name(&str) -> core::option::Option<alloc::string::String>
+pub fn ratspeak_runtime::lxmf::seal_ratchets(&std::path::Path) -> core::io::error::Result<()>
 pub type ratspeak_runtime::lxmf::PropagationHealth = (alloc::vec::Vec<[u8; 16]>, alloc::vec::Vec<([u8; 16], alloc::string::String)>, alloc::vec::Vec<[u8; 16]>, alloc::vec::Vec<([u8; 16], alloc::string::String)>)
 pub mod ratspeak_runtime::lxmf_persistence
 pub async fn ratspeak_runtime::lxmf_persistence::persist_current_checkpoint(&ratspeak_runtime::state::AppState, &'static str) -> core::io::error::Result<bool>
@@ -2236,6 +2240,7 @@ pub fn ratspeak_runtime::rns_config::restore_interface_block_if_revision(&std::p
 pub fn ratspeak_runtime::rns_config::rnode_interface_mode_passthrough(core::option::Option<&str>) -> &str
 pub fn ratspeak_runtime::rns_config::rnode_interface_mode_value(core::option::Option<&str>) -> core::option::Option<rns_interface::traits::InterfaceMode>
 pub fn ratspeak_runtime::rns_config::rnode_names_with_port_prefix(&std::path::Path, &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn ratspeak_runtime::rns_config::seal_config(&std::path::Path) -> core::io::error::Result<()>
 pub fn ratspeak_runtime::rns_config::set_interface_enabled(&std::path::Path, &str, bool) -> bool
 pub fn ratspeak_runtime::rns_config::set_interface_enabled_if_revision(&std::path::Path, &ratspeak_runtime::rns_config::InterfaceBlockRevision, bool) -> ratspeak_runtime::rns_config::InterfaceBlockCasOutcome
 pub fn ratspeak_runtime::rns_config::set_interface_keys(&std::path::Path, &str, &[(&str, core::option::Option<alloc::string::String>)]) -> core::result::Result<(), &'static str>
@@ -2832,82 +2837,6 @@ pub async fn ratspeak_runtime::transport_observation::local_path_table(&tokio::s
 pub async fn ratspeak_runtime::transport_observation::packet_signal(&tokio::sync::mpsc::bounded::Sender<rns_transport::messages::TransportMessage>, [u8; 32]) -> core::option::Option<(f64, core::option::Option<f64>)>
 pub async fn ratspeak_runtime::transport_observation::path_hops(&tokio::sync::mpsc::bounded::Sender<rns_transport::messages::TransportMessage>, [u8; 16]) -> core::option::Option<u8>
 pub async fn ratspeak_runtime::transport_observation::path_interface_id(&tokio::sync::mpsc::bounded::Sender<rns_transport::messages::TransportMessage>, [u8; 16]) -> core::option::Option<rns_transport::messages::InterfaceId>
-pub mod ratspeak_runtime::vault
-pub enum ratspeak_runtime::vault::VaultError
-pub ratspeak_runtime::vault::VaultError::Auth
-pub ratspeak_runtime::vault::VaultError::Busy
-pub ratspeak_runtime::vault::VaultError::CleanupPending(alloc::string::String)
-pub ratspeak_runtime::vault::VaultError::Hkdf
-pub ratspeak_runtime::vault::VaultError::InvalidFormat(alloc::string::String)
-pub ratspeak_runtime::vault::VaultError::Io(alloc::string::String)
-pub ratspeak_runtime::vault::VaultError::Kdf(alloc::string::String)
-pub ratspeak_runtime::vault::VaultError::PinAttemptsExhausted
-pub ratspeak_runtime::vault::VaultError::RecoveryRequired(alloc::string::String)
-pub ratspeak_runtime::vault::VaultError::UnsupportedCost
-pub ratspeak_runtime::vault::VaultError::WrongPin
-pub ratspeak_runtime::vault::VaultError::WrongPin::tries_left: u8
-pub struct ratspeak_runtime::vault::EncryptedVault
-pub ratspeak_runtime::vault::EncryptedVault::kdf: alloc::string::String
-pub ratspeak_runtime::vault::EncryptedVault::m_cost: u32
-pub ratspeak_runtime::vault::EncryptedVault::mnemonic_token: core::option::Option<alloc::string::String>
-pub ratspeak_runtime::vault::EncryptedVault::p_cost: u32
-pub ratspeak_runtime::vault::EncryptedVault::salt: alloc::string::String
-pub ratspeak_runtime::vault::EncryptedVault::t_cost: u32
-pub ratspeak_runtime::vault::EncryptedVault::token: alloc::string::String
-pub ratspeak_runtime::vault::EncryptedVault::version: u32
-pub struct ratspeak_runtime::vault::PreparedProtection
-pub struct ratspeak_runtime::vault::PreparedUnprotection
-pub struct ratspeak_runtime::vault::UnlockedVault
-impl ratspeak_runtime::vault::UnlockedVault
-pub fn ratspeak_runtime::vault::UnlockedVault::key(&self) -> &[u8; 64]
-pub fn ratspeak_runtime::vault::UnlockedVault::mnemonic(&self) -> core::option::Option<&str>
-pub struct ratspeak_runtime::vault::VaultJob
-impl ratspeak_runtime::vault::VaultJob
-pub fn ratspeak_runtime::vault::VaultJob::commit_protection(&self, ratspeak_runtime::vault::PreparedProtection) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::commit_unprotection(&self, ratspeak_runtime::vault::PreparedUnprotection) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::decrypt_identity(&self, &str, &ratspeak_runtime::vault::EncryptedVault) -> core::result::Result<ratspeak_runtime::vault::UnlockedVault, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::encrypt_identity(&self, &str, &[u8; 64], core::option::Option<&str>) -> core::result::Result<ratspeak_runtime::vault::EncryptedVault, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::prepare_protection(&self, &std::path::Path, &str, core::option::Option<&str>) -> core::result::Result<ratspeak_runtime::vault::PreparedProtection, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::prepare_unprotection(&self, &std::path::Path, &str) -> core::result::Result<ratspeak_runtime::vault::PreparedUnprotection, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::protect_identity(&self, &std::path::Path, &str, core::option::Option<&str>) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::reveal_mnemonic(&self, &std::path::Path, core::option::Option<&str>) -> core::result::Result<zeroize::Zeroizing<alloc::string::String>, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::store_plaintext_seed(&self, &std::path::Path, &str) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::stored_mnemonic(&self, &std::path::Path, core::option::Option<&str>) -> core::result::Result<core::option::Option<zeroize::Zeroizing<alloc::string::String>>, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::unlock_counted(&self, &std::path::Path, &str) -> core::result::Result<ratspeak_runtime::vault::UnlockedVault, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::VaultJob::unprotect_identity(&self, &std::path::Path, &str) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-impl core::ops::drop::Drop for ratspeak_runtime::vault::VaultJob
-pub fn ratspeak_runtime::vault::VaultJob::drop(&mut self)
-pub struct ratspeak_runtime::vault::VaultParams
-pub ratspeak_runtime::vault::VaultParams::m_cost: u32
-pub ratspeak_runtime::vault::VaultParams::p_cost: u32
-pub ratspeak_runtime::vault::VaultParams::t_cost: u32
-impl ratspeak_runtime::vault::VaultParams
-pub fn ratspeak_runtime::vault::VaultParams::recommended() -> Self
-pub const ratspeak_runtime::vault::MAX_BASE64_IMPORT_BYTES: usize
-pub const ratspeak_runtime::vault::MAX_HEX_IMPORT_BYTES: usize
-pub const ratspeak_runtime::vault::MAX_IDENTITY_IMPORT_BYTES: usize
-pub const ratspeak_runtime::vault::MAX_OUTER_WHITESPACE_BYTES: usize
-pub const ratspeak_runtime::vault::MAX_PASSCODE_BYTES: usize
-pub const ratspeak_runtime::vault::MAX_PIN_ATTEMPTS: u8
-pub const ratspeak_runtime::vault::MAX_SEED_BYTES: usize
-pub const ratspeak_runtime::vault::MAX_VAULT_JSON_BYTES: usize
-pub fn ratspeak_runtime::vault::decrypt_identity(&str, &ratspeak_runtime::vault::EncryptedVault) -> core::result::Result<ratspeak_runtime::vault::UnlockedVault, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::decrypt_key(&str, &ratspeak_runtime::vault::EncryptedVault) -> core::result::Result<ratspeak_runtime::vault::KeyBox, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::decrypt_mnemonic(&str, &ratspeak_runtime::vault::EncryptedVault) -> core::result::Result<core::option::Option<zeroize::Zeroizing<alloc::string::String>>, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::encrypt_identity(&str, &[u8; 64], core::option::Option<&str>) -> core::result::Result<ratspeak_runtime::vault::EncryptedVault, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::encrypt_key(&str, &[u8; 64]) -> core::result::Result<ratspeak_runtime::vault::EncryptedVault, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::has_stored_mnemonic(&std::path::Path) -> bool
-pub fn ratspeak_runtime::vault::parse_unique_json(&[u8], usize) -> core::result::Result<serde_json::value::Value, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::protect_identity(&std::path::Path, &str, core::option::Option<&str>) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::read_plain_identity_key(&std::path::Path) -> core::result::Result<ratspeak_runtime::vault::KeyBox, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::read_vault(&std::path::Path) -> core::result::Result<ratspeak_runtime::vault::EncryptedVault, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::reveal_mnemonic(&std::path::Path, core::option::Option<&str>) -> core::result::Result<zeroize::Zeroizing<alloc::string::String>, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::store_plaintext_seed(&std::path::Path, &str) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::try_acquire_job() -> core::result::Result<ratspeak_runtime::vault::VaultJob, ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::unprotect_identity(&std::path::Path, &str) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::validate_passcode(&str) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub fn ratspeak_runtime::vault::write_vault(&std::path::Path, &ratspeak_runtime::vault::EncryptedVault) -> core::result::Result<(), ratspeak_runtime::vault::VaultError>
-pub type ratspeak_runtime::vault::KeyBox = alloc::boxed::Box<zeroize::Zeroizing<[u8; 64]>>
 pub mod ratspeak_runtime::voice
 pub struct ratspeak_runtime::voice::CallPlaced
 pub ratspeak_runtime::voice::CallPlaced::profile: alloc::string::String
@@ -3072,6 +3001,7 @@ pub async fn ratspeak_runtime::reset_activity_for_shutdown(&ratspeak_runtime::st
 pub async fn ratspeak_runtime::restart_rns_lxmf(alloc::sync::Arc<ratspeak_runtime::state::AppState>) -> core::result::Result<(), ratspeak_runtime::activity::ActivityRecorderError>
 pub async fn ratspeak_runtime::restart_rns_lxmf_locked(&alloc::sync::Arc<ratspeak_runtime::state::AppState>) -> core::result::Result<(), ratspeak_runtime::activity::ActivityRecorderError>
 pub fn ratspeak_runtime::retime_auto_lock(&alloc::sync::Arc<ratspeak_runtime::state::AppState>)
+pub fn ratspeak_runtime::seal_archives(&std::path::Path, &str) -> core::io::error::Result<()>
 pub async fn ratspeak_runtime::send_announce_from_origin(&alloc::sync::Arc<ratspeak_runtime::state::AppState>, ratspeak_runtime::state::ActivityRequestFence) -> ratspeak_runtime::AnnounceSendReport
 pub async fn ratspeak_runtime::send_announce_from_state(&alloc::sync::Arc<ratspeak_runtime::state::AppState>) -> ratspeak_runtime::AnnounceSendReport
 pub async fn ratspeak_runtime::send_manual_announce_from_origin(&alloc::sync::Arc<ratspeak_runtime::state::AppState>, ratspeak_runtime::state::ActivityRequestFence) -> ratspeak_runtime::AnnounceSendReport

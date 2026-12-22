@@ -23,7 +23,6 @@ use ratspeak_host::profile::Profile;
 use ratspeak_host::{HostLimits, HostOptions};
 use ratspeak_ipc::Endpoint;
 use ratspeak_ipc_client::{CallReply, ClientKind, HostClient, Incoming};
-use rns_identity::identity::Identity;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
@@ -426,7 +425,7 @@ async fn this_phone_pairs_with_an_upstream_computer_and_loads_a_page_sent_as_a_r
 
     // The phone identified with its own bridge identity, and both sides
     // derive the same six digits from the keys upstream saw.
-    let bridge = Identity::from_file(
+    let bridge = ratspeak_host::vault::read_identity(
         &phone_root
             .path()
             .join(".ratspeak/reticulum/storage/identities/bridge"),

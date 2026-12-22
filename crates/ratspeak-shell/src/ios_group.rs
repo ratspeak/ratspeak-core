@@ -143,6 +143,7 @@ impl GroupPaths {
             ("version", build.version.map(serde_json::Value::from)),
             ("schema_max", build.schema_max.map(serde_json::Value::from)),
             ("api", build.api.map(serde_json::Value::from)),
+            ("encrypted", build.encrypted.then_some(true.into())),
         ] {
             if let Some(value) = value {
                 record[key] = value;
@@ -216,6 +217,8 @@ pub struct PublishedBuild {
     /// The newest profile schema it opens.
     pub schema_max: Option<i64>,
     pub api: Option<String>,
+    /// It opens an encrypted profile.
+    pub encrypted: bool,
 }
 
 impl PublishedBuild {
@@ -227,15 +230,17 @@ impl PublishedBuild {
             version: record["version"].as_str().map(str::to_owned),
             schema_max: record["schema_max"].as_i64(),
             api: record["api"].as_str().map(str::to_owned),
+            encrypted: record["encrypted"].as_bool() == Some(true),
         }
     }
 
-    /// Whether it opens a profile at `schema`; true when it does not say.
-    pub fn opens(&self, schema: Option<i64>) -> bool {
-        match (self.schema_max, schema) {
-            (Some(max), Some(schema)) => schema <= max,
-            _ => true,
-        }
+    /// Whether it opens a profile at `schema`, `encrypted` or not; true when
+    /// it has published nothing yet.
+    pub fn opens(&self, schema: Option<i64>, encrypted: bool) -> bool {
+        let Some(max) = self.schema_max else {
+            return true;
+        };
+        schema.is_none_or(|schema| schema <= max) && (self.encrypted || !encrypted)
     }
 }
 
@@ -478,6 +483,8 @@ pub fn failed(failure: Option<&str>) -> Blocked {
         Some("newer_schema") => Blocked::NewerDatabase,
         Some("no_space" | "adoption_failed") => Blocked::AdoptFailed,
         Some("legacy_profile") => Blocked::LegacyProfile,
+        Some("key_lost") => Blocked::KeyLost,
+        Some("keystore_unavailable") => Blocked::KeystoreUnavailable,
         _ => Blocked::Failed,
     }
 }
@@ -937,6 +944,7 @@ mod tests {
                 version: Some("1.0.0".into()),
                 schema_max: Some(100),
                 api: Some("1.0".into()),
+                encrypted: false,
             }
         );
         assert_eq!(
@@ -945,22 +953,27 @@ mod tests {
         );
         assert_eq!(PublishedBuild::parse(b"{"), PublishedBuild::default());
         let core = PublishedBuild::parse(br#"{"schema_max":100}"#);
-        assert!(core.opens(Some(100)) && core.opens(Some(54)));
-        assert!(!core.opens(Some(101)), "a newer Ratspeak's data");
-        assert!(core.opens(None) && PublishedBuild::default().opens(Some(101)));
+        assert!(core.opens(Some(100), false) && core.opens(Some(54), false));
+        assert!(!core.opens(Some(101), false), "a newer Ratspeak's data");
+        assert!(!core.opens(Some(100), true) && !core.opens(None, true));
+        assert!(core.opens(None, false) && PublishedBuild::default().opens(Some(101), true));
+        let core = PublishedBuild::parse(br#"{"schema_max":100,"encrypted":true}"#);
+        assert!(core.opens(Some(100), true) && core.opens(None, true));
+        assert!(!core.opens(Some(101), true));
 
         let dir = tempfile::tempdir().unwrap();
         let paths = GroupPaths::new(dir.path());
         std::fs::create_dir_all(paths.library()).unwrap();
         std::fs::write(
             paths.host_state(),
-            br#"{"state":1,"pid":7,"version":"1.0.0","schema_max":100,"api":"1.0"}"#,
+            br#"{"state":1,"pid":7,"version":"1.0.0","schema_max":100,"api":"1.0","encrypted":true}"#,
         )
         .unwrap();
         let later = SystemTime::now() + std::time::Duration::from_secs(5);
         assert!(paths.publish_not_added(later).unwrap());
         assert_eq!(paths.published(), host(Phase::Stopped, Some("not_added")));
         assert_eq!(paths.published_build().schema_max, Some(100));
+        assert!(paths.published_build().encrypted);
         assert_eq!(paths.published_build().version.as_deref(), Some("1.0.0"));
     }
 

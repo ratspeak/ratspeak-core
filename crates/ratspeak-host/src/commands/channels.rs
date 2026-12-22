@@ -17,7 +17,6 @@ use ratspeak_api::events;
 use ratspeak_runtime::channels::{
     ChannelRoomPhase, ChannelsError, ChannelsSnapshot, DiscoveredChannelHub,
 };
-use rns_identity::identity::Identity;
 
 use crate::error::{AppError, AppResult};
 use crate::helpers::{active_identity_id, sanitize_text, validate_hex};
@@ -327,7 +326,7 @@ pub async fn connect_channel_hub(
         let identity_id = require_identity(&state)?;
         let identity_path =
             ratspeak_runtime::channel_hub::hub_identity_path(&state.config.data_dir, &identity_id);
-        let identity = Identity::from_file(&identity_path).map_err(|_| {
+        let identity = ratspeak_runtime::vault::read_identity(&identity_path).map_err(|_| {
             AppError::service_unavailable("Your channel hub identity is unavailable")
         })?;
         channels

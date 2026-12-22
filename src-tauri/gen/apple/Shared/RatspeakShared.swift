@@ -114,7 +114,7 @@ enum RatspeakShared {
         return record.filter { buildKeys.contains($0.key) }
     }
 
-    private static let buildKeys: Set<String> = ["version", "schema_max", "api"]
+    private static let buildKeys: Set<String> = ["version", "schema_max", "api", "encrypted"]
 
     static func publishedHost() -> (phase: HostPhase, failure: String?)? {
         guard let url = hostStateURL, let data = try? Data(contentsOf: url),

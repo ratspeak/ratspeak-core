@@ -7,7 +7,7 @@ changes that materially affect how an artifact is reproduced.
 
 ### Added
 
-- Messages, contacts, and the rest of your database are encrypted on this device. Data you already have is encrypted once, the first time this version starts.
+- Messages, attachments, contacts, identity keys, and recovery phrases are encrypted on this device. Data you already have is encrypted once, the first time this version starts.
 
 ### Build and compatibility
 

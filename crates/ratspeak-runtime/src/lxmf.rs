@@ -21,7 +21,7 @@ use lxmf_core::delivery_links::{
     InboundResourceOffer, LxmfDeliveryEvent, LxmfDeliveryEventKind, LxmfDeliveryEventMethod,
 };
 use lxmf_core::delivery_ratchet::{
-    DeliveryAnnounceKind, DeliveryRatchetError, DeliveryRatchetState,
+    DeliveryAnnounceKind, DeliveryRatchetError, DeliveryRatchetState, RingFile,
 };
 use lxmf_core::handlers::CompressionSupport;
 use lxmf_core::message::{LxMessageDraft, MessageError, MessageMetadata, SignedLxMessage};
@@ -40,6 +40,7 @@ use rns_identity::persistence::{
     DurableFileReceipt, durable_create_dir_all, durable_reconcile, durable_remove,
     durable_rename_directory, durable_write, read_file_bounded, validate_durable_storage_directory,
 };
+use rns_identity::ratchet::{RATCHET_FILE_MAX_BYTES, RatchetRing};
 
 use rns_transport::messages::{PathTableRpcEntry, TransportMessage};
 use tokio::sync::{mpsc, oneshot};
@@ -50,6 +51,7 @@ use crate::announce_stamps::{AnnounceStamps, StampWait};
 
 use crate::db;
 use crate::state::DbPool;
+use crate::vault::stored::{self, Contents, StoredFiles};
 use ratspeak_common::delivery::OutboundState;
 
 use ratspeak_common::{LXMF_DELIVERY_APP_NAME as LXMF_APP_NAME, LXMF_PROPAGATION_APP_NAME};
@@ -1629,7 +1631,7 @@ fn opens_profile(ratspeak_dir: &Path, private_key: &[u8]) {
     if let Err(error) = crate::vault::opened::admit(ratspeak_dir, private_key) {
         tracing::warn!(
             reason = "identity_not_admitted",
-            %error,
+            kind = error.kind(),
             "the identity cannot open the profile yet"
         );
     }
@@ -1694,12 +1696,10 @@ pub fn contact_card_public_key_from_profile(data_dir: &Path, hash_hex: &str) -> 
     }
 
     let id_file = data_dir.join("identities").join(hash_hex).join("identity");
-    std::fs::read(id_file).ok().and_then(|key_bytes| {
-        Identity::from_private_key(&key_bytes)
-            .ok()
-            .filter(|identity| hex::encode(identity.hash) == hash_hex)
-            .map(|identity| identity.get_public_key())
-    })
+    crate::vault::read_identity(&id_file)
+        .ok()
+        .filter(|identity| hex::encode(identity.hash) == hash_hex)
+        .map(|identity| identity.get_public_key())
 }
 
 #[cfg(feature = "seed")]
@@ -1839,11 +1839,12 @@ const IMPORTED_RATCHETS: &str = "imported";
 const KEY_LEN: usize = 32;
 
 fn load_imported_ratchets(ratchet_dir: &Path) -> zeroize::Zeroizing<Vec<[u8; 32]>> {
-    let bytes = rns_identity::persistence::read_secret_file(
+    let bytes = stored::read_small(
         &ratchet_dir.join(IMPORTED_RATCHETS),
         rns_wire::constants::RATCHET_COUNT * KEY_LEN,
     )
-    .ok();
+    .ok()
+    .flatten();
     zeroize::Zeroizing::new(
         bytes
             .iter()
@@ -1865,7 +1866,39 @@ pub fn merge_imported_ratchets(identity_dir: &Path, keys: &[[u8; 32]]) -> std::i
     }
     merged.truncate(rns_wire::constants::RATCHET_COUNT);
     let bytes = zeroize::Zeroizing::new(merged.concat());
-    rns_identity::persistence::atomic_write(&ratchet_dir.join(IMPORTED_RATCHETS), &bytes)
+    stored::write_private(&ratchet_dir.join(IMPORTED_RATCHETS), &mut &bytes[..])
+}
+
+/// The ratchet keys at `identity_dir` as this profile keeps them.
+fn ratchet_ring_file() -> RingFile {
+    RingFile {
+        read: |path| {
+            stored::read_small(path, RATCHET_FILE_MAX_BYTES)?
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+        },
+        write: |path, contents| {
+            rns_identity::persistence::durable_write(path, &stored::sealed_for(path, contents)?)
+                .map(drop)
+                .map_err(std::io::Error::other)
+        },
+    }
+}
+
+/// Seal the identity's ratchet keys, where they are still plain.
+pub fn seal_ratchets(identity_dir: &Path) -> std::io::Result<()> {
+    let dir = identity_dir.join("ratchets");
+    for name in ["ring", IMPORTED_RATCHETS] {
+        stored::seal_small(&dir.join(name), RATCHET_FILE_MAX_BYTES)?;
+    }
+    Ok(())
+}
+
+/// The ratchet keys in another profile's identity folder, newest first.
+pub fn read_ratchets(identity_dir: &Path) -> std::io::Result<Option<RatchetRing>> {
+    let ring = identity_dir.join("ratchets").join("ring");
+    stored::read_small(&ring, RATCHET_FILE_MAX_BYTES)?
+        .map(|bytes| RatchetRing::from_bytes_unverified(&bytes).map(|(ring, _)| ring))
+        .transpose()
 }
 
 fn identity_namespace_marker(ratspeak_dir: &Path, hash: &str) -> PathBuf {
@@ -2423,19 +2456,8 @@ pub(crate) fn save_attachment_in(
     file_name: &str,
     data: &[u8],
 ) -> std::io::Result<String> {
-    use std::io::Write;
-
     let stored_name = attachment_storage_name(file_name);
-    let path = files_dir.join(&stored_name);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    if let Err(error) = file.write_all(data).and_then(|_| file.sync_all()) {
-        drop(file);
-        let _ = std::fs::remove_file(&path);
-        return Err(error);
-    }
+    StoredFiles::at(files_dir)?.write(&stored_name, &mut &data[..])?;
     Ok(stored_name)
 }
 
@@ -2447,12 +2469,29 @@ pub fn identity_files_dir(ratspeak_dir: &Path, identity_id: &str) -> PathBuf {
         .join("files")
 }
 
-/// The stored file `stored_name` in `files_dir`, if it is there and inside it.
-pub fn received_file_in(files_dir: &Path, stored_name: &str) -> Option<PathBuf> {
-    let sanitized = sanitize_stored_file_name(stored_name)?;
-    let files_dir = files_dir.canonicalize().ok()?;
-    let path = files_dir.join(&sanitized).canonicalize().ok()?;
-    (path.starts_with(&files_dir) && path.is_file()).then_some(path)
+/// The stored file `stored_name` of `files_dir`, open for reading.
+pub fn open_stored_file(files_dir: &Path, stored_name: &str) -> Option<Contents> {
+    let name = sanitize_stored_file_name(stored_name)?;
+    match StoredFiles::at(files_dir).and_then(|files| files.open(&name)) {
+        Ok(contents) => Some(contents),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(
+                    reason = "stored_file_unreadable",
+                    error_kind = ?error.kind(),
+                    "a stored attachment did not open"
+                );
+            }
+            None
+        }
+    }
+}
+
+/// Remove the stored file `stored_name` of `files_dir`.
+pub fn remove_stored_file(files_dir: &Path, stored_name: &str) {
+    if let Some(name) = sanitize_stored_file_name(stored_name) {
+        let _ = StoredFiles::at(files_dir).and_then(|files| files.remove(&name));
+    }
 }
 
 /// Move a staged file into `files_dir` durably; its stored name.
@@ -2462,24 +2501,7 @@ pub(crate) fn adopt_staged_attachment_in(
     staged_path: &Path,
 ) -> std::io::Result<String> {
     let stored_name = attachment_storage_name(file_name);
-    let path = files_dir.join(&stored_name);
-    std::fs::rename(staged_path, &path)?;
-    // Windows requires a writable handle for FlushFileBuffers. Opening the
-    // adopted file read-only makes the otherwise-successful atomic rename
-    // look like a storage failure on that platform.
-    if let Err(error) = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&path)
-        .and_then(|file| file.sync_all())
-    {
-        let _ = std::fs::remove_file(&path);
-        return Err(error);
-    }
-    #[cfg(unix)]
-    if let Err(error) = std::fs::File::open(files_dir).and_then(|dir| dir.sync_all()) {
-        let _ = std::fs::remove_file(&path);
-        return Err(error);
-    }
+    StoredFiles::at(files_dir)?.adopt(&stored_name, staged_path)?;
     Ok(stored_name)
 }
 
@@ -2537,7 +2559,7 @@ impl LxmfManager {
                 if legacy_hash == hash {
                     let id_dir = identities_dir.join(hash);
                     initialize_identity_storage_namespace(&ratspeak_dir, hash)?;
-                    id.to_file(&id_dir.join("identity"))?;
+                    crate::vault::write_identity_key(&id_dir.join("identity"), &id)?;
                     id
                 } else {
                     return Err(format!("active identity file not found for {hash}").into());
@@ -2567,7 +2589,7 @@ impl LxmfManager {
                 None => {
                     tracing::info!("No identity found, generating new one");
                     let id = Identity::new();
-                    id.to_file(&legacy_path)?;
+                    crate::vault::write_identity_key(&legacy_path, &id)?;
                     id
                 }
             }
@@ -2634,12 +2656,13 @@ impl LxmfManager {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let delivery_ratchets = DeliveryRatchetState::load_or_initialize(
+        let delivery_ratchets = DeliveryRatchetState::load_or_initialize_with(
             &identity,
             lxmf_dest_hash,
             ratchet_dir.join("ring"),
             ratchet_dir.join("ring.control"),
             wall_now,
+            ratchet_ring_file(),
         )?;
         let mut propagation_destination = Destination::new(
             Some(&identity),
@@ -2798,7 +2821,7 @@ impl LxmfManager {
 
         let id_dir = self.data_dir.join("identities").join(&hash_hex);
         initialize_identity_storage_namespace(&self.data_dir, &hash_hex)?;
-        identity.to_file(&id_dir.join("identity"))?;
+        crate::vault::write_identity_key(&id_dir.join("identity"), &identity)?;
         if let Some(private_key) = identity.get_private_key() {
             opens_profile(&self.data_dir, &private_key[..]);
         }
@@ -2944,7 +2967,7 @@ impl LxmfManager {
             }
         }
         created.push(key_path.as_path());
-        if let Err(error) = identity.to_file(&key_path) {
+        if let Err(error) = crate::vault::write_identity_key(&key_path, &identity) {
             discard(&created);
             return Err(storage(&error));
         }
@@ -3007,7 +3030,9 @@ impl LxmfManager {
             .join("identities")
             .join(hash_hex)
             .join("identity");
-        std::fs::read(&id_file).ok().map(zeroize::Zeroizing::new)
+        crate::vault::read_plain_identity_key(&id_file)
+            .ok()
+            .map(|key| zeroize::Zeroizing::new(key.to_vec()))
     }
 
     pub fn contact_card_public_key(&self, hash_hex: &str) -> Option<[u8; 64]> {
@@ -3899,7 +3924,7 @@ impl LxmfManager {
             },
         );
         if let Err(failure) = accepted {
-            let _ = std::fs::remove_file(self.files_dir().join(&stored_name));
+            remove_stored_file(&self.files_dir(), &stored_name);
             return Err(failure);
         }
         self.auto_live_fallback.extend(auto_fallback);
@@ -4063,7 +4088,7 @@ impl LxmfManager {
             },
         );
         if let Err(failure) = accepted {
-            let _ = std::fs::remove_file(self.files_dir().join(&stored_name));
+            remove_stored_file(&self.files_dir(), &stored_name);
             return Err(failure);
         }
         self.auto_live_fallback.extend(auto_fallback);
@@ -4284,50 +4309,39 @@ impl LxmfManager {
         d
     }
 
-    pub fn list_received_files(&self) -> Vec<ratspeak_api::messaging::ReceivedFile> {
-        let dir = self.files_dir();
-        let mut files = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    let meta = std::fs::metadata(&path).ok();
-                    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-                    let modified = meta
-                        .and_then(|m| m.modified().ok())
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs_f64())
-                        .unwrap_or(0.0);
-
-                    // Strip the `<ts>_` storage prefix.
-                    let display_name = name
-                        .find('_')
-                        .map(|pos| name[pos + 1..].to_string())
-                        .unwrap_or_else(|| name.clone());
-
-                    files.push(ratspeak_api::messaging::ReceivedFile {
-                        name: display_name,
-                        stored_name: name,
-                        size,
-                        timestamp: modified,
-                    });
-                }
-            }
-        }
-        files.sort_by(|a, b| {
-            b.timestamp
-                .partial_cmp(&a.timestamp)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+    /// The files of `stored_names` that are here, newest first.
+    pub fn list_received_files(
+        &self,
+        stored_names: Vec<String>,
+    ) -> Vec<ratspeak_api::messaging::ReceivedFile> {
+        let Ok(stored) = StoredFiles::at(&self.files_dir()) else {
+            return Vec::new();
+        };
+        let mut files: Vec<_> = stored_names
+            .into_iter()
+            .filter_map(|stored_name| {
+                let (size, at) = stored.size_and_time(&stored_name)?;
+                // Strip the `<ts>_` storage prefix.
+                let name = stored_name
+                    .split_once('_')
+                    .map_or(stored_name.as_str(), |(_, name)| name)
+                    .to_owned();
+                Some(ratspeak_api::messaging::ReceivedFile {
+                    name,
+                    stored_name,
+                    size,
+                    timestamp: at
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0.0, |since| since.as_secs_f64()),
+                })
+            })
+            .collect();
+        files.sort_by(|a, b| b.timestamp.total_cmp(&a.timestamp));
         files
     }
 
-    pub fn get_received_file(&self, stored_name: &str) -> Option<PathBuf> {
-        received_file_in(&self.files_dir(), stored_name)
+    pub fn open_received_file(&self, stored_name: &str) -> Option<Contents> {
+        open_stored_file(&self.files_dir(), stored_name)
     }
 
     pub fn save_attachment(&self, file_name: &str, data: &[u8]) -> std::io::Result<String> {
@@ -7620,6 +7634,12 @@ mod tests {
 
     static TEMP_LXMF_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+    fn read_received(mgr: &LxmfManager, stored_name: &str) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut mgr.open_received_file(stored_name)?, &mut bytes).unwrap();
+        Some(bytes)
+    }
+
     type ManagerCommand = rns_runtime::link_manager::LinkManagerCommand;
 
     /// A manager's responder Link, as a backchannel registered for `dest`.
@@ -7974,19 +7994,18 @@ mod tests {
         let stored = mgr.save_attachment("my report final.pdf", b"data").unwrap();
         assert!(stored.ends_with("_my report final.pdf"));
 
-        let listed = mgr.list_received_files();
+        let listed = mgr.list_received_files(vec![stored.clone(), "gone.txt".into()]);
+        assert_eq!(listed.len(), 1);
         assert!(
             listed.iter().any(|f| f.stored_name == stored),
             "saved file must appear in the listing"
         );
 
-        let path = mgr
-            .get_received_file(&stored)
-            .expect("space-bearing stored name must resolve");
-        assert_eq!(std::fs::read(&path).unwrap(), b"data");
+        assert_eq!(listed[0].name, "my report final.pdf");
+        assert_eq!(read_received(&mgr, &stored).as_deref(), Some(&b"data"[..]));
 
-        std::fs::remove_file(&path).unwrap();
-        assert!(mgr.get_received_file(&stored).is_none());
+        remove_stored_file(&mgr.files_dir(), &stored);
+        assert!(mgr.open_received_file(&stored).is_none());
     }
 
     #[test]
@@ -8010,19 +8029,19 @@ mod tests {
                 };
                 assert!(stored.len() <= 255);
                 assert_eq!(Path::new(&stored).extension(), Path::new(&name).extension());
-                let path = mgr
-                    .get_received_file(&stored)
-                    .expect("saved name must resolve");
-                assert_eq!(std::fs::read(&path).unwrap(), b"original bytes");
+                assert_eq!(
+                    read_received(&mgr, &stored).as_deref(),
+                    Some(&b"original bytes"[..])
+                );
                 assert!(
-                    mgr.list_received_files()
+                    mgr.list_received_files(vec![stored.clone()])
                         .iter()
                         .any(|entry| entry.stored_name == stored)
                 );
                 let key = sanitize_stored_file_name(&stored).expect("cleanup must keep exact key");
                 assert_eq!(key, stored);
-                std::fs::remove_file(mgr.files_dir().join(key)).unwrap();
-                assert!(mgr.get_received_file(&stored).is_none());
+                remove_stored_file(&mgr.files_dir(), &key);
+                assert!(mgr.open_received_file(&stored).is_none());
             }
         }
     }
@@ -8035,10 +8054,10 @@ mod tests {
         let path = mgr.files_dir().join(&stored);
         std::fs::write(&path, b"legacy bytes").unwrap();
         assert_eq!(
-            mgr.get_received_file(&stored),
-            Some(path.canonicalize().unwrap())
+            read_received(&mgr, &stored).as_deref(),
+            Some(&b"legacy bytes"[..])
         );
-        assert!(mgr.get_received_file(&format!("/{stored}")).is_none());
+        assert!(mgr.open_received_file(&format!("/{stored}")).is_none());
         assert_eq!(sanitize_stored_file_name(&stored), Some(stored.clone()));
         std::fs::remove_file(
             mgr.files_dir()
@@ -8058,7 +8077,7 @@ mod tests {
         let link = mgr.files_dir().join("escaped.bin");
         symlink(&outside, &link).unwrap();
 
-        assert!(mgr.get_received_file("escaped.bin").is_none());
+        assert!(mgr.open_received_file("escaped.bin").is_none());
         std::fs::remove_file(link).unwrap();
         std::fs::remove_file(outside).unwrap();
     }
@@ -8086,8 +8105,8 @@ mod tests {
         );
 
         let mgr = test_manager();
-        assert!(mgr.get_received_file("../../etc/passwd").is_none());
-        assert!(mgr.get_received_file("..").is_none());
+        assert!(mgr.open_received_file("../../etc/passwd").is_none());
+        assert!(mgr.open_received_file("..").is_none());
     }
 
     #[test]
@@ -14514,10 +14533,7 @@ mod tests {
         assert_eq!(row.content, "Voice message");
         assert!(row.attachments.is_none());
         let stored = audio.stored_name.as_deref().unwrap();
-        assert_eq!(
-            std::fs::read(mgr.get_received_file(stored).unwrap()).unwrap(),
-            audio_bytes
-        );
+        assert_eq!(read_received(&mgr, stored).unwrap(), audio_bytes);
     }
 
     #[test]
@@ -14622,10 +14638,7 @@ mod tests {
         assert!(stored_audio.supported);
         let name = stored_audio.stored_name.as_deref().unwrap();
         assert_eq!(db::stored_audio_mode(&pool, "me", name).unwrap(), 3);
-        assert_eq!(
-            std::fs::read(mgr.get_received_file(name).unwrap()).unwrap(),
-            audio
-        );
+        assert_eq!(read_received(&mgr, name).unwrap(), audio);
         db::set_voice_message_format(&pool, "me", &dest, 16).unwrap();
         assert_eq!(db::get_conversation(&pool, &dest, "me", 10).len(), 1);
     }
@@ -14726,8 +14739,7 @@ mod tests {
             .and_then(|attachments| attachments.first())
             .and_then(|attachment| attachment.stored_name.as_deref())
             .expect("stored attachment name");
-        let path = mgr.get_received_file(stored).expect("adopted file");
-        assert_eq!(std::fs::read(path).unwrap(), b"staged bytes");
+        assert_eq!(read_received(&mgr, stored).unwrap(), b"staged bytes");
     }
 
     #[test]

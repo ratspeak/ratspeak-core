@@ -94,6 +94,7 @@ async fn a_1x_profile_is_adopted_only_with_consent_and_said_once() {
     assert_eq!(info["adoption"]["state"], "done");
     assert_eq!(info["adoption"]["from_schema"], 46);
     assert_eq!(info["adoption"]["notice"], true);
+    assert_eq!(info["encryption"], json!({ "on": true }));
     // The profile is encrypted now, so the plain copy of it is gone.
     assert!(info["adoption"]["copy_until"].is_null());
     assert!(

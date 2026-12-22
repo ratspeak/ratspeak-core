@@ -15,6 +15,8 @@ use lxmf_core::message_api::{
 };
 use rmpv::Value;
 
+use crate::vault::stored::StoredFiles;
+
 /// 1: every field inline. 2: a field may point at a stored file instead.
 const FORMAT: u64 = 2;
 /// Smaller payloads stay inline; a short byte run could also occur elsewhere.
@@ -238,9 +240,13 @@ impl OutboxMessage {
                     stored_name,
                     len,
                 } => {
-                    let file = std::fs::read(files_dir.join(stored_name)).map_err(|_| {
-                        MessageError::PackFailed("the message's file is no longer stored".into())
-                    })?;
+                    let file = StoredFiles::at(files_dir)
+                        .and_then(|files| files.read(stored_name))
+                        .map_err(|_| {
+                            MessageError::PackFailed(
+                                "the message's file is no longer stored".into(),
+                            )
+                        })?;
                     if file.len() as u64 != *len {
                         return Err(MessageError::PackFailed(
                             "the message's file has changed".into(),

@@ -8,6 +8,7 @@ use ratspeak_common::config::{
     LEGACY_RNS_INSTANCE_CONTROL_PORT, LEGACY_RNS_SHARED_INSTANCE_PORT,
     RATSPEAK_RNS_INSTANCE_CONTROL_PORT, RATSPEAK_RNS_SHARED_INSTANCE_PORT,
 };
+use ratspeak_vault::stored;
 use serde_json::{Value, json};
 
 /// Ratspeak's product default for newly added mobile radio interfaces.
@@ -17,16 +18,64 @@ pub const RETICULUM_DEFAULT_INTERFACE_MODE: &str = "full";
 pub const RNODE_INTERFACE_MODES: &[&str] =
     &["full", "gateway", "access_point", "boundary", "roaming"];
 
+/// Phones keep the config sealed, for the passphrases in it. On computers it
+/// stays readable, because people edit it.
+const SEALED: bool = cfg!(any(target_os = "ios", target_os = "android"));
+const CONFIG_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// The text of the config, or a backup of one, at `path`, sealed or plain.
+pub(crate) fn read_config_file(path: &Path) -> std::io::Result<String> {
+    let bytes = stored::read_small(path, CONFIG_MAX_BYTES)?
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    std::str::from_utf8(&bytes)
+        .map(str::to_owned)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
+pub(crate) fn write_config_file(path: &Path, content: &str) -> std::io::Result<()> {
+    let bytes = if SEALED {
+        stored::sealed_for(path, content.as_bytes())?
+    } else {
+        Zeroizing::new(content.as_bytes().to_vec())
+    };
+    rns_identity::persistence::durable_write(path, &bytes)
+        .map(drop)
+        .map_err(std::io::Error::other)
+}
+
+/// Seal the config in `config_dir` and its backups, where this device keeps
+/// them sealed.
+pub fn seal_config(config_dir: &Path) -> std::io::Result<()> {
+    if !SEALED {
+        return Ok(());
+    }
+    let entries = match std::fs::read_dir(config_dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let config = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name == "config" || name.starts_with("config.backup"));
+        if config {
+            stored::seal_small(&entry.path(), CONFIG_MAX_BYTES)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn read_config(config_dir: &Path) -> Option<String> {
     let path = config_dir.join("config");
-    std::fs::read_to_string(&path).ok()
+    read_config_file(&path).ok()
 }
 
 /// Validate before publication; preserve the prior file in a private, unique backup.
 /// The shared OS lock also serializes app writes with the offline CLI migrator.
 pub fn write_config_result(config_dir: &Path, content: &str) -> std::io::Result<()> {
     let path = config_dir.join("config");
-    let previous = match std::fs::read_to_string(&path) {
+    let previous = match read_config_file(&path) {
         Ok(value) => Some(value),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
@@ -42,7 +91,7 @@ fn write_config_if_unchanged(
     std::fs::create_dir_all(config_dir)?;
     let path = config_dir.join("config");
     let _lock = rns_runtime::config::ifac_lock::ConfigWriteLock::acquire(&path)?;
-    let previous = match std::fs::read_to_string(&path) {
+    let previous = match read_config_file(&path) {
         Ok(value) => Some(value),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
@@ -67,11 +116,9 @@ fn publish_config_locked(
     }
     if let Some(previous) = previous {
         let backup = config_dir.join("config.backup");
-        rns_identity::persistence::durable_write(&backup, previous.as_bytes())
-            .map_err(std::io::Error::other)?;
+        write_config_file(&backup, previous)?;
     }
-    rns_identity::persistence::durable_write(&config_dir.join("config"), content.as_bytes())
-        .map_err(std::io::Error::other)?;
+    write_config_file(&config_dir.join("config"), content)?;
     Ok(())
 }
 
@@ -88,7 +135,7 @@ pub fn migrate_ifac_units(
 ) -> std::io::Result<bool> {
     let path = config_dir.join("config");
     let _lock = rns_runtime::config::ifac_lock::ConfigWriteLock::acquire(&path)?;
-    let source = std::fs::read_to_string(&path)?;
+    let source = read_config_file(&path)?;
     if rns_crypto::sha::sha256(source.as_bytes()) != *expected_source_hash {
         return Err(std::io::Error::other(
             "Settings changed. Reload the interface and choose again.",
@@ -101,14 +148,13 @@ pub fn migrate_ifac_units(
         return Ok(false);
     }
     // Detect an editor that does not participate in our OS lock before replacing.
-    if std::fs::read(&path)? != source.as_bytes() {
+    if read_config_file(&path)? != source {
         return Err(std::io::Error::other(
             "Settings changed. Reload the interface and choose again.",
         ));
     }
     let backup = config_dir.join(format!("config.backup.ifac.{}", uuid::Uuid::new_v4()));
-    rns_identity::persistence::durable_write(&backup, source.as_bytes())
-        .map_err(std::io::Error::other)?;
+    write_config_file(&backup, &source)?;
     publish_config_locked(config_dir, Some(&source), plan.proposed_config())?;
     Ok(true)
 }
@@ -130,7 +176,7 @@ pub fn ensure_app_private_shared_instance_ports(
         return Ok(RatspeakRnsPortConfigChange::Created);
     }
 
-    let content = std::fs::read_to_string(&path)?;
+    let content = read_config_file(&path)?;
     if has_operator_shared_selector(&content) {
         return Ok(RatspeakRnsPortConfigChange::Unchanged);
     }
@@ -159,7 +205,7 @@ pub(crate) fn ensure_app_private_shared_instance(
         return Ok(RatspeakRnsPortConfigChange::Created);
     }
 
-    let content = std::fs::read_to_string(&path)?;
+    let content = read_config_file(&path)?;
     if has_operator_shared_selector(&content) {
         return Ok(RatspeakRnsPortConfigChange::Unchanged);
     }
@@ -1249,7 +1295,7 @@ pub fn remove_interface_checked(config_dir: &Path, name: &str) -> RemoveInterfac
         return RemoveInterfaceOutcome::WriteFailed;
     }
 
-    let content = match std::fs::read_to_string(config_dir.join("config")) {
+    let content = match read_config_file(&config_dir.join("config")) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return match std::fs::metadata(config_dir) {
@@ -1340,7 +1386,7 @@ pub fn snapshot_interface_block(
     }
 
     let config_path = config_dir.join("config");
-    let content = match std::fs::read_to_string(&config_path) {
+    let content = match read_config_file(&config_path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(InterfaceBlockSnapshotError::NotFound);
@@ -1376,7 +1422,7 @@ pub fn restore_interface_block_if_revision(
         return InterfaceBlockCasOutcome::Stale;
     }
 
-    let content = match std::fs::read_to_string(&config_path) {
+    let content = match read_config_file(&config_path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return InterfaceBlockCasOutcome::NotFound;
@@ -1420,7 +1466,7 @@ pub fn remove_interface_block_if_revision(
         return InterfaceBlockCasOutcome::Stale;
     }
 
-    let content = match std::fs::read_to_string(&config_path) {
+    let content = match read_config_file(&config_path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return InterfaceBlockCasOutcome::NotFound;
@@ -1455,7 +1501,7 @@ pub fn set_interface_enabled_if_revision(
         return InterfaceBlockCasOutcome::Stale;
     }
 
-    let content = match std::fs::read_to_string(&config_path) {
+    let content = match read_config_file(&config_path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return InterfaceBlockCasOutcome::NotFound;
@@ -1499,7 +1545,7 @@ pub fn set_rnode_usb_selector_if_revision(
     if expected_current.config_path != config_path {
         return InterfaceBlockCasOutcome::Stale;
     }
-    let content = match std::fs::read_to_string(&config_path) {
+    let content = match read_config_file(&config_path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return InterfaceBlockCasOutcome::NotFound;

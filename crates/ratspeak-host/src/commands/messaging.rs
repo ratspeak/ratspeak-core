@@ -7,8 +7,6 @@ use crate::State;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
-
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::helpers::{self, active_identity_id, sanitize_text, validate_hex};
@@ -40,6 +38,7 @@ use ratspeak_runtime::image_attachment::{
     ImageAttachmentDisposition, ImageAttachmentError, ImageSizeProfile, ProfileLimits,
     inspect_image_attachment, prepare_image_attachment, unavailable_image_inspection,
 };
+use ratspeak_runtime::vault::stored::Contents;
 
 const MAX_LXMF_MESSAGE_BYTES: usize = rns_protocol::resource::MAX_RESOURCE_SIZE;
 const ATTACHMENT_IPC_CHUNK_BYTES: usize = 256 * 1024;
@@ -2395,7 +2394,7 @@ pub async fn send_lxmf_with_staged_attachment(
             "Attachment staging is incomplete or expired",
         ));
     };
-    if staged.is_image && inspect_inline_image(&staged.path).await.is_none() {
+    if staged.is_image && !is_inline_image(&staged.path).await {
         let _ = tokio::fs::remove_file(&staged.path).await;
         return Err(AppError::new(
             "attachment_image_unsafe",
@@ -3205,14 +3204,19 @@ pub async fn delete_messages(
 
 #[ratspeak_host_macros::command(contract = ratspeak_api::messaging::ListFiles)]
 pub async fn api_files(state: State<'_, Arc<AppState>>) -> AppResult<Vec<ReceivedFile>> {
-    let files = if let Ok(lxmf) = state.lxmf.lock() {
-        lxmf.as_ref()
-            .map(|mgr| mgr.list_received_files())
-            .unwrap_or_default()
-    } else {
-        vec![]
-    };
-    Ok(files)
+    let identity = active_identity_id(&state);
+    let names = db::spawn_db(state.db.clone(), move |pool| {
+        db::stored_file_names(&pool, &identity)
+    })
+    .await
+    .map_err(|_| AppError::internal("File list task stopped"))?
+    .map_err(AppError::internal)?;
+    Ok(state
+        .lxmf
+        .lock()
+        .ok()
+        .and_then(|lxmf| lxmf.as_ref().map(|mgr| mgr.list_received_files(names)))
+        .unwrap_or_default())
 }
 
 #[ratspeak_host_macros::command(contract = ratspeak_api::messaging::GetMessageLimits)]
@@ -3357,67 +3361,66 @@ fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-async fn inspect_inline_image(path: &std::path::Path) -> Option<InlineImageInfo> {
-    let mut file = tokio::fs::File::open(path).await.ok()?;
-    let size = file
-        .metadata()
-        .await
-        .ok()?
-        .len()
-        .min(ATTACHMENT_IPC_CHUNK_BYTES as u64) as usize;
-    let mut header = vec![0u8; size];
-    file.read_exact(&mut header).await.ok()?;
+/// Whether the staged file at `path` is an image safe to show inline.
+async fn is_inline_image(path: &std::path::Path) -> bool {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+        std::fs::File::open(&path)
+            .is_ok_and(|mut file| inspect_inline_image(&mut file, size).is_some())
+    })
+    .await
+    .unwrap_or(false)
+}
+
+fn inspect_inline_image(file: &mut dyn std::io::Read, size: u64) -> Option<InlineImageInfo> {
+    let mut header = vec![0u8; size.min(ATTACHMENT_IPC_CHUNK_BYTES as u64) as usize];
+    file.read_exact(&mut header).ok()?;
     bounded_inline_image_info(&header)
 }
 
-fn clean_download_filename(path: &std::path::Path) -> String {
-    let filename = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "download".into());
-    filename
-        .find('_')
-        .map(|prefix| filename[prefix + 1..].to_string())
-        .unwrap_or(filename)
+/// The name a file was sent with: its stored one without the prefix.
+fn clean_download_filename(stored_name: &str) -> String {
+    stored_name
+        .split_once('_')
+        .map_or(stored_name, |(_, name)| name)
+        .to_owned()
 }
 
-fn download_mime(path: &std::path::Path) -> String {
-    mime_guess::from_path(path)
+fn download_mime(stored_name: &str) -> String {
+    mime_guess::from_path(stored_name)
         .first_or_octet_stream()
         .to_string()
 }
 
-fn received_file_path(state: &AppState, stored_name: &str) -> AppResult<std::path::PathBuf> {
-    // The offline host has no manager; the active identity's folder is the same one.
-    if state.profile().is_offline() {
-        let identity = active_identity_id(state);
-        return (!identity.is_empty())
-            .then(|| {
-                crate::lxmf::received_file_in(
-                    &crate::lxmf::identity_files_dir(&state.config.data_dir, &identity),
-                    stored_name,
-                )
-            })
-            .flatten()
-            .ok_or_else(|| AppError::not_found("File not found"));
-    }
-    let file_path = if let Ok(lxmf) = state.lxmf.lock() {
-        lxmf.as_ref()
-            .and_then(|manager| manager.get_received_file(stored_name))
-    } else {
-        None
-    };
-    file_path.ok_or_else(|| AppError::not_found("File not found"))
-}
-
-pub fn received_file_export(
+/// The active identity's stored file `stored_name`, read by `read` off the
+/// async threads.
+pub(crate) async fn read_stored_file<T: Send + 'static>(
     state: &AppState,
     stored_name: &str,
-) -> AppResult<(std::path::PathBuf, String, String)> {
-    let path = received_file_path(state, stored_name)?;
-    let filename = clean_download_filename(&path);
-    let mime = download_mime(&path);
-    Ok((path, filename, mime))
+    read: impl FnOnce(&mut Contents) -> Option<T> + Send + 'static,
+) -> AppResult<T> {
+    let missing = || AppError::not_found("File not found");
+    // The offline host has no manager; the active identity's folder is the same one.
+    let dir = if state.profile().is_offline() {
+        let identity = active_identity_id(state);
+        (!identity.is_empty())
+            .then(|| crate::lxmf::identity_files_dir(&state.config.data_dir, &identity))
+    } else {
+        state
+            .lxmf
+            .lock()
+            .ok()
+            .and_then(|lxmf| lxmf.as_ref().map(crate::lxmf::LxmfManager::files_dir))
+    }
+    .ok_or_else(missing)?;
+    let name = stored_name.to_owned();
+    tokio::task::spawn_blocking(move || {
+        crate::lxmf::open_stored_file(&dir, &name).and_then(|mut file| read(&mut file))
+    })
+    .await
+    .map_err(|_| AppError::internal("File task stopped"))?
+    .ok_or_else(missing)
 }
 
 #[ratspeak_host_macros::command(contract = ratspeak_api::messaging::GetFileMetadata)]
@@ -3425,15 +3428,14 @@ pub async fn api_file_metadata(
     state: State<'_, Arc<AppState>>,
     stored_name: String,
 ) -> AppResult<FileMetadata> {
-    let path = received_file_path(&state, &stored_name)?;
-    let size = tokio::fs::metadata(&path)
-        .await
-        .map_err(|_| AppError::not_found("File not found"))?
-        .len();
-    let image = inspect_inline_image(&path).await;
+    let (size, image) = read_stored_file(&state, &stored_name, |file| {
+        let size = file.len();
+        Some((size, inspect_inline_image(file, size)))
+    })
+    .await?;
     Ok(FileMetadata {
-        mime: image.map_or_else(|| download_mime(&path), |info| info.mime.to_string()),
-        filename: clean_download_filename(&path),
+        mime: image.map_or_else(|| download_mime(&stored_name), |info| info.mime.to_string()),
+        filename: clean_download_filename(&stored_name),
         size,
         chunk_bytes: ATTACHMENT_IPC_CHUNK_BYTES,
         inline_image: image.is_some(),
@@ -3443,7 +3445,7 @@ pub async fn api_file_metadata(
 }
 
 /// Read one bounded raw attachment chunk. The stored-name sanitizer and exact
-/// metadata length keep the WebView from turning this into a generic file API.
+/// length keep the WebView from turning this into a generic file API.
 #[ratspeak_host_macros::command(contract = ratspeak_api::messaging::ReadFileChunk)]
 pub async fn api_file_read_chunk(
     state: State<'_, Arc<AppState>>,
@@ -3454,29 +3456,22 @@ pub async fn api_file_read_chunk(
     if length == 0 || length > ATTACHMENT_IPC_CHUNK_BYTES {
         return Err(AppError::bad_request("Invalid attachment chunk length"));
     }
-    let path = received_file_path(&state, &stored_name)?;
-    let file_size = tokio::fs::metadata(&path)
-        .await
-        .map_err(|_| AppError::not_found("File not found"))?
-        .len();
     let end = offset
         .checked_add(length as u64)
         .ok_or_else(|| AppError::bad_request("Invalid attachment chunk range"))?;
-    if offset >= file_size || end > file_size {
-        return Err(AppError::bad_request("Invalid attachment chunk range"));
-    }
-
-    let mut file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|_| AppError::not_found("File not found"))?;
-    file.seek(std::io::SeekFrom::Start(offset))
-        .await
-        .map_err(|_| AppError::not_found("File not found"))?;
-    let mut bytes = vec![0u8; length];
-    file.read_exact(&mut bytes)
-        .await
-        .map_err(|_| AppError::not_found("File not found"))?;
-    Ok(crate::Binary(bytes))
+    read_stored_file(&state, &stored_name, move |file| {
+        use std::io::{Read, Seek};
+        if end > file.len() {
+            return Some(None);
+        }
+        let mut bytes = vec![0u8; length];
+        file.seek(std::io::SeekFrom::Start(offset)).ok()?;
+        file.read_exact(&mut bytes).ok()?;
+        Some(Some(bytes))
+    })
+    .await?
+    .map(crate::Binary)
+    .ok_or_else(|| AppError::bad_request("Invalid attachment chunk range"))
 }
 
 #[cfg(test)]

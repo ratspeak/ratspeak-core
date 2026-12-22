@@ -40,6 +40,8 @@ pub(crate) enum Failure {
     NoSpace = 6,
     AdoptionFailed = 7,
     LegacyProfile = 8,
+    KeyLost = 9,
+    KeystoreUnavailable = 10,
 }
 
 impl Failure {
@@ -53,6 +55,8 @@ impl Failure {
             Self::NoSpace => c"no_space",
             Self::AdoptionFailed => c"adoption_failed",
             Self::LegacyProfile => c"legacy_profile",
+            Self::KeyLost => c"key_lost",
+            Self::KeystoreUnavailable => c"keystore_unavailable",
         }
     }
 
@@ -67,6 +71,8 @@ impl Failure {
             6 => Self::NoSpace,
             7 => Self::AdoptionFailed,
             8 => Self::LegacyProfile,
+            9 => Self::KeyLost,
+            10 => Self::KeystoreUnavailable,
             _ => return None,
         })
     }
@@ -150,7 +156,7 @@ impl Counters {
 
 /// `ratspeak_host_ios_build`'s JSON, which the tunnel adds to `host-state.json`.
 pub(crate) fn build_json(schema_max: i64, api: &str) -> String {
-    serde_json::json!({ "schema_max": schema_max, "api": api }).to_string()
+    serde_json::json!({ "schema_max": schema_max, "api": api, "encrypted": true }).to_string()
 }
 
 /// Copies `text` and a NUL into `out` when both fit; returns `text`'s length,
@@ -225,14 +231,18 @@ mod tests {
             Failure::NoSpace,
             Failure::AdoptionFailed,
             Failure::LegacyProfile,
+            Failure::KeyLost,
+            Failure::KeystoreUnavailable,
         ] {
             assert_eq!(Failure::from_code(failure as u8), Some(failure));
         }
         assert_eq!(Failure::from_code(0), None);
-        assert_eq!(Failure::from_code(9), None);
+        assert_eq!(Failure::from_code(11), None);
         assert_eq!(Failure::NoSpace.name(), c"no_space");
         assert_eq!(Failure::AdoptionFailed.name(), c"adoption_failed");
         assert_eq!(Failure::LegacyProfile.name(), c"legacy_profile");
+        assert_eq!(Failure::KeyLost.name(), c"key_lost");
+        assert_eq!(Failure::KeystoreUnavailable.name(), c"keystore_unavailable");
         assert_eq!(Failure::ProfileBusy.name(), c"profile_busy");
         assert_eq!(Failure::NewerSchema.name(), c"newer_schema");
     }
@@ -240,7 +250,10 @@ mod tests {
     #[test]
     fn the_build_reads_as_ratspeak_parses_it() {
         let json: serde_json::Value = serde_json::from_str(&build_json(100, "1.0")).unwrap();
-        assert_eq!(json, serde_json::json!({ "schema_max": 100, "api": "1.0" }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "schema_max": 100, "api": "1.0", "encrypted": true })
+        );
     }
 
     #[test]

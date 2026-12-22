@@ -15,8 +15,8 @@ use tokio::sync::oneshot;
 
 use crate::db::adoption::AdoptionError;
 use crate::host::{
-    Host, HostError, HostOptions, adoption_failure, is_endpoint_too_long, is_legacy_profile,
-    is_newer_schema, is_profile_busy,
+    Host, HostError, HostOptions, KeyFailure, adoption_failure, is_endpoint_too_long,
+    is_legacy_profile, is_newer_schema, is_profile_busy, key_failure,
 };
 use crate::limits::HostLimits;
 use crate::memory::MemoryPressure;
@@ -53,6 +53,10 @@ pub enum Failure {
     AdoptionFailed,
     /// 1.x data this host was not asked to adopt, left untouched.
     LegacyProfile,
+    /// An encrypted profile this device has no key for.
+    KeyLost,
+    /// The device's keystore did not answer; a later start may work.
+    KeystoreUnavailable,
     /// A schema not exactly this build's, under `exact_schema`, left untouched.
     SchemaMismatch,
 }
@@ -141,6 +145,12 @@ fn failure(error: &HostError) -> Failure {
                 short_by: adoption.short_by(),
             },
             AdoptionError::Failed { .. } => Failure::AdoptionFailed,
+        };
+    }
+    if let Some(key) = key_failure(error) {
+        return match key {
+            KeyFailure::Lost => Failure::KeyLost,
+            KeyFailure::KeystoreUnavailable => Failure::KeystoreUnavailable,
         };
     }
     if crate::host::is_schema_mismatch(error) {

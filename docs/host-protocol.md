@@ -327,19 +327,34 @@ alone, outside the event stream (`seq` 0, never replayed):
   host that could not open the profile and cleared by the next start:
   `newer_schema` (exit 4), `legacy_profile` (exit 5), `no_space` or
   `adoption_failed` (exit 6; `short_by` is the free space still needed),
-  `key_lost` (this device's keystore has no key for an encrypted profile), or
-  `keystore_unavailable` (it did not answer; a later start may work).
+  `key_lost` (exit 10; this device's keystore has no key for an encrypted
+  profile), or `keystore_unavailable` (it did not answer; a later start may
+  work).
 - `.ratspeak/profile.key` (and `.copy`): the key the profile is encrypted
   under, wrapped by a secret in the device's keystore and by each software
   identity's key. A host with no keystore keeps the secret in
   `.ratspeak/device.key`, and copying the folder then copies the key. Without
   them an encrypted profile cannot be read; back them up with it.
+- `ratspeakd --recover` opens a `key_lost` profile again, with no host running:
+  it reads `{"secret": …, "pin"?: …}` on standard input, `secret` being the
+  recovery phrase or an exported key of any software identity in the profile
+  and `pin` a protected export's, and prints `{"ok", "reason"}`,
+  the reason null or one of `not_a_key`, `backup_pin`,
+  `no_such_identity`, `keystore_unavailable`, `busy`, or `failed`. A refusal
+  changes nothing.
+- `.ratspeak/device.restored`: the keystore's secret, as an Android backup
+  encrypted end to end or a direct transfer between phones brings it. The next
+  host moves it into the keystore and deletes the file.
 - A profile below schema 100 is Ratspeak 1.x data. `ratspeakd --adopt` (Ratspeak
   Core's own launches, or a terminal app after the person agreed) adopts it
   once: free space checked, a verified copy in `.ratspeak/backups/before-2/`
   (removed once the profile is encrypted, else kept 7 days), one transaction, `.ratspeak/adoption.json`. Without `--adopt`
-  it exits 5 and changes nothing. Under `--supervised` exits 4 to 6 end with
+  it exits 5 and changes nothing. Under `--supervised` exits 4 to 6 and 10 end with
   success, so no supervisor restarts a host that cannot help.
+- `host_info` adds `encryption`: `{"on": true}`, or `{"on": false, "reason",
+  "short_by"}` for a profile served plain because it could not be encrypted
+  this time (`keystore`, `no_space` with the bytes still to free, or
+  `failed`); the next start tries again. Absent from an older host.
 - `host_info` adds `core_version`, `schema` and `adoption`: `{"state": "none"}`
   or `{"state": "done", "from_schema", "at", "copy_until", "notice"}`;
   `api_adoption_notice_seen` sets `notice` false for every app.

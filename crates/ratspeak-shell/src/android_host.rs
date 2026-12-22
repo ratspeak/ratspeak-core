@@ -36,6 +36,10 @@ pub(crate) fn app_watches() -> bool {
 /// Each window's library hands over its JavaVM from its own `JNI_OnLoad`:
 /// Tauri sets up no `ndk_context` in these processes.
 pub fn set_java_vm(vm: jni::JavaVM) {
+    // SAFETY: the process's one VM, which lives as long as it does.
+    if let Ok(keystores) = unsafe { jni::JavaVM::from_raw(vm.get_java_vm_pointer()) } {
+        ratspeak_vault::native::set_java_vm(keystores);
+    }
     let _ = VM.set(vm);
 }
 

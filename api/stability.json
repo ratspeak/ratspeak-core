@@ -60,8 +60,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-db.txt",
-      "itemCount": 1178,
-      "sha256": "4ddd4caa58cb239e5c69878adbd590853cd05b80c2f3144ab5d93c4ce04cf70f"
+      "itemCount": 1206,
+      "sha256": "81b0e7211d91889986c57f6b3094e34cba25ba311c38701b30a531c44800746e"
     },
     {
       "name": "ratspeak-runtime",
@@ -69,8 +69,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-runtime.txt",
-      "itemCount": 3090,
-      "sha256": "6e78dab5787ce4af08b05c92e30789ae9649623ddf6bb6ce5e3bc3f24d907ca9"
+      "itemCount": 3020,
+      "sha256": "cf41de2574c45be61d03e778ebbbf146014fbb0fa0794c24517d3774ae2f4e13"
     },
     {
       "name": "ratspeak-diagnostics",
@@ -87,8 +87,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-host.txt",
-      "itemCount": 861,
-      "sha256": "93c7b786b3746f188ef21d8b8287a982ca131607d456726797583b3452a4ec21"
+      "itemCount": 886,
+      "sha256": "39fe34a78603a2c134072c324b436ff0e3b7492b354ce3f83603979550501ad3"
     },
     {
       "name": "ratspeak-ipc",
@@ -114,8 +114,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-shell.txt",
-      "itemCount": 282,
-      "sha256": "f3de96d0cefe98afe61462ca152a740ff1efd2cfc793cfad507929dd1639b433"
+      "itemCount": 288,
+      "sha256": "388917ea2a68019fb69599f2e5c65556ef281202df83f825ba2e6d589e626941"
     },
     {
       "name": "ratspeak-core",
@@ -125,6 +125,15 @@
       "snapshot": "api/snapshots/ratspeak-core.txt",
       "itemCount": 2,
       "sha256": "7f5db1e9a078f23f295c7f43c014c078b271f70fb5e8e03f842cf2f90b617d81"
+    },
+    {
+      "name": "ratspeak-vault",
+      "manifestPath": "Cargo.toml",
+      "tier": "application-internal",
+      "compatibility": "reviewed-snapshot",
+      "snapshot": "api/snapshots/ratspeak-vault.txt",
+      "itemCount": 280,
+      "sha256": "6875c9babc2264d10eafc62a34f05a227385c6260776483a549ea307ce0f973a"
     },
     {
       "name": "rsnode-update",

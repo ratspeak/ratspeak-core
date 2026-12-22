@@ -28,6 +28,8 @@ pub(crate) fn blocked_by(state: i32, reason: Option<&str>) -> Option<Blocked> {
             match reason.map(parse_failure).as_ref().map(|(r, _)| r.as_str()) {
                 Some("profile_busy") => Blocked::ProfileInUse,
                 Some("newer_schema") => Blocked::NewerDatabase,
+                Some("key_lost") => Blocked::KeyLost,
+                Some("keystore_unavailable") => Blocked::KeystoreUnavailable,
                 Some("missing_native") => Blocked::Incomplete,
                 Some("update_messenger") => Blocked::UpdateMessenger,
                 Some("handover") => Blocked::Handover,
@@ -61,6 +63,8 @@ mod tests {
         for (reason, gate) in [
             ("profile_busy", Blocked::ProfileInUse),
             ("newer_schema", Blocked::NewerDatabase),
+            ("key_lost", Blocked::KeyLost),
+            ("keystore_unavailable", Blocked::KeystoreUnavailable),
             ("missing_native", Blocked::Incomplete),
             ("update_messenger", Blocked::UpdateMessenger),
             ("no_space:1400000000", Blocked::AdoptFailed),

@@ -14,11 +14,13 @@ import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Backs up an app that keeps a Ratspeak profile as Auto Backup would, under
- * the app's XML rules, with one more: the key and
- * recovery phrase of an identity without a PIN, and a channel hub's key, which
- * lie in the clear, go only into a backup encrypted end to end with the screen
- * lock or a direct phone-to-phone transfer. A PIN identity's are sealed and
- * always go.
+ * the app's XML rules, with one more: what lies in the clear goes only into a
+ * backup encrypted end to end with the screen lock or a direct phone-to-phone
+ * transfer. That is what opens an encrypted profile, which such a copy brings
+ * along ([RatspeakProfileBackup.RESTORED_SECRET]), and in a profile not
+ * encrypted yet the key and recovery phrase of an identity without a PIN and a
+ * channel hub's key. Sealed files always go: restored without the secret, the
+ * profile opens with a recovery phrase.
  * Restores are Auto Backup's, under the same XML rules.
  */
 abstract class RatspeakProfileBackupAgent : BackupAgent() {
@@ -37,6 +39,24 @@ abstract class RatspeakProfileBackupAgent : BackupAgent() {
         for (root in listOfNotNull(dataDir, deviceProtected.dataDir, getExternalFilesDir(null))) {
             RatspeakProfileBackup.files(root, dataDir, skip, clearSecrets).forEach { fullBackupFile(it, data) }
         }
+        if (clearSecrets) sendProfileSecret(data)
+    }
+
+    /** The backup reads files only, so the secret is one while it is read. */
+    private fun sendProfileSecret(data: FullBackupDataOutput) {
+        val (_, secret) = try {
+            RatspeakProfileSecrets.current(this)
+        } catch (_: Exception) {
+            null
+        } ?: return
+        val file = File(dataDir, RatspeakProfileBackup.RESTORED_SECRET)
+        try {
+            file.writeBytes(secret)
+            fullBackupFile(file, data)
+        } finally {
+            secret.fill(0)
+            file.delete()
+        }
     }
 
     private fun systemExcludes(context: Context) =
@@ -47,21 +67,28 @@ object RatspeakProfileBackup {
     private const val KEY = "identity"
     private const val PHRASE = "identity.seed"
     private const val HUB_KEY = "hub_identity_"
+    /** `ratspeak_vault::seal`'s first bytes in every file sealed under the profile's key. */
+    private val SEALED = "RSSEAL1\n".toByteArray(Charsets.US_ASCII)
+    /** Where a protected backup carries what opens the profile; the host moves it to the Keystore (`profile_key`). */
+    const val RESTORED_SECRET = ".ratspeak/device.restored"
+    /** A debug build's own keystore, a plain file. */
+    private const val FILE_KEYSTORE = ".ratspeak/device.key"
 
     /** A backup encrypted end to end, or a direct transfer, may carry what lies in the clear. */
     fun carriesClearSecrets(transportFlags: Int): Boolean =
         transportFlags and (BackupAgent.FLAG_CLIENT_SIDE_ENCRYPTION_ENABLED or BackupAgent.FLAG_DEVICE_TO_DEVICE_TRANSFER) != 0
 
     /**
-     * A key or phrase the host keeps in the clear, by its path under the data
-     * directory: each identity's (`.ratspeak/identities/<hash>/`, a removal's
+     * Where a key or phrase lies in the clear unless the host sealed it
+     * ([isSealed]), by its path under the data directory: each identity's (`.ratspeak/identities/<hash>/`, a removal's
      * retired copy too), the oldest profiles' own key (`.ratspeak/identity`)
      * and any copy of them under `.ratspeak/backups/` (adoption's before-2 copy),
      * with the host's temporary files for them (`<name>.tmp-…`); and each
      * channel hub's key (`.ratspeak/channel_hub/hub_identity_<hash>`, its
-     * temporary files too).
+     * temporary files too); and a debug build's file keystore.
      */
     fun isClearSecret(relative: String?): Boolean {
+        if (relative == FILE_KEYSTORE) return true
         val parts = relative?.split('/') ?: return false
         val name = parts.last()
         if (parts.size == 3 && parts[0] == ".ratspeak" && parts[1] == "channel_hub") return name.startsWith(HUB_KEY)
@@ -70,10 +97,18 @@ object RatspeakProfileBackup {
             (parts.size == 2 || (parts.size == 4 && parts[1] == "identities") || (parts.size > 2 && parts[1] == "backups"))
     }
 
+    /** Encrypted under the profile's key; a file that cannot be read is not. */
+    fun isSealed(file: File): Boolean = try {
+        file.inputStream().use { input -> SEALED.all { it.toInt() == input.read() } }
+    } catch (e: IOException) {
+        false
+    }
+
     /**
      * What goes from `root`, as Auto Backup walks it: regular files and
      * directories, never links, nothing under `skip` (canonical paths), and
-     * no clear secret under `dataDir` unless `clearSecrets`.
+     * no clear secret under `dataDir` unless `clearSecrets`. A secret left by
+     * a restore never goes: the agent sends the Keystore's own.
      */
     fun files(root: File, dataDir: File, skip: Set<String>, clearSecrets: Boolean): Sequence<File> = sequence {
         val base = dataDir.canonicalPath
@@ -88,7 +123,9 @@ object RatspeakProfileBackup {
                 continue
             }
             if (path in skip) continue
-            if (!clearSecrets && isClearSecret(path.takeIf { it.startsWith("$base/") }?.substring(base.length + 1))) continue
+            val relative = path.takeIf { it.startsWith("$base/") }?.substring(base.length + 1)
+            if (relative == RESTORED_SECRET) continue
+            if (!clearSecrets && isClearSecret(relative) && (directory || !isSealed(file))) continue
             if (directory) file.listFiles()?.sortedBy { it.name }?.let { queue.addAll(it) }
             yield(file)
         }

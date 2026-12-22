@@ -19,6 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use ratspeak_ipc_client::api::Secret;
 use ratspeak_shell::{Blocked, HostState, Shell, ShellError};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
@@ -52,6 +53,8 @@ const ADOPTION_FAILED_EXIT: i32 = 6;
 const SETUP_NEEDED_EXIT: i32 = 7;
 /// The person turned Ratspeak Core off (`.ratspeak-host.off`); only Turn on clears it.
 const TURNED_OFF_EXIT: i32 = 8;
+/// An encrypted profile this device has no key for; `host_recover` opens it.
+const KEY_LOST_EXIT: i32 = 10;
 
 /// Ratspeak Core's hosts adopt a Ratspeak 1.x profile; nothing else starts one
 /// that may.
@@ -248,6 +251,7 @@ fn restarts_after(code: Option<i32>) -> bool {
                 | ADOPTION_FAILED_EXIT
                 | SETUP_NEEDED_EXIT
                 | TURNED_OFF_EXIT
+                | KEY_LOST_EXIT
         )
     )
 }
@@ -712,6 +716,29 @@ async fn service_stop(shell: &Shell) -> Result<(), ShellError> {
     Ok(())
 }
 
+/// Open the encrypted profile this device has no key for with a recovery
+/// phrase or an exported identity, then start its host.
+#[tauri::command]
+pub async fn host_recover(
+    shell: State<'_, Shell>,
+    secret: Secret,
+    pin: Option<Secret>,
+) -> Result<Value, ShellError> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ratspeak_shell::recovery::recover(shell.data_root(), secret, pin).await?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let binary = match launch_plan().await? {
+            Launch::Agent(helper) | Launch::Helper(helper) => {
+                helper.join("Contents/MacOS").join(BINARY)
+            }
+            Launch::Binary(binary) => binary,
+        };
+        ratspeak_shell::recovery::recover(&binary, shell.data_root(), secret, pin).await?;
+    }
+    host_restart(shell).await
+}
+
 /// Whichever host serves stops first, even one launchd did not start, and the
 /// new host waits (`--wait`) for it to release the profile.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -787,6 +814,7 @@ mod tests {
             "const EXIT_SETUP_NEEDED: u8 = {SETUP_NEEDED_EXIT};"
         )));
         assert!(ratspeakd.contains(&format!("const EXIT_TURNED_OFF: u8 = {TURNED_OFF_EXIT};")));
+        assert!(ratspeakd.contains(&format!("const EXIT_KEY_LOST: u8 = {KEY_LOST_EXIT};")));
         assert!(ratspeakd.contains(&format!("\"{ADOPT_ARG}\" => adopt = true")));
         assert!(ratspeakd.contains(&format!(
             "\"{CORE_AGREEMENT_ARG}\" => core_agreement = true"

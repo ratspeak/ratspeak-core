@@ -6513,6 +6513,34 @@ pub fn set_voice_message_format(
 }
 /// Bind stored playback to the authenticated message metadata in this identity.
 /// Filenames, caller-provided modes and raw byte patterns are not evidence.
+/// Every stored file `identity`'s messages name.
+pub fn stored_file_names(pool: &DbPool, identity: &str) -> Result<Vec<String>, String> {
+    let conn = pool.get().map_err(|e| e.to_string())?;
+    let mut names = Vec::new();
+    for column in [
+        "attachment_stored_name",
+        "image_stored_name",
+        "audio_stored_name",
+    ] {
+        let mut statement = conn
+            .prepare(&format!(
+                "SELECT DISTINCT {column} FROM messages
+                 WHERE identity_id = ?1 AND COALESCE({column}, '') NOT IN ('', ?2)"
+            ))
+            .map_err(|e| e.to_string())?;
+        let found = statement
+            .query_map(
+                params![identity, ATTACHMENT_UNAVAILABLE_STORED_NAME],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        for name in found {
+            names.push(name.map_err(|e| e.to_string())?);
+        }
+    }
+    Ok(names)
+}
+
 pub fn stored_audio_mode(pool: &DbPool, identity: &str, stored_name: &str) -> Result<u8, String> {
     if stored_name.is_empty() || stored_name == ATTACHMENT_UNAVAILABLE_STORED_NAME {
         return Err("Audio unavailable".into());

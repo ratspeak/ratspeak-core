@@ -202,8 +202,9 @@ pub unsafe extern "C" fn ratspeak_host_ios_counters(out: *mut c_char, len: usize
     write_c_string(&json, out)
 }
 
-/// What this build opens, for `host-state.json`: the newest profile schema
-/// and the API it serves. Answers with or without a host.
+/// What this build opens, for `host-state.json`: the newest profile schema,
+/// the API it serves, and that it opens an encrypted profile. Answers with or
+/// without a host.
 ///
 /// # Safety
 /// `out` is NULL or valid for writes of `len` bytes.
@@ -362,6 +363,8 @@ fn failed(failure: embedded::Failure) -> Failure {
         embedded::Failure::NoSpace { .. } => Failure::NoSpace,
         embedded::Failure::AdoptionFailed => Failure::AdoptionFailed,
         embedded::Failure::LegacyProfile => Failure::LegacyProfile,
+        embedded::Failure::KeyLost => Failure::KeyLost,
+        embedded::Failure::KeystoreUnavailable => Failure::KeystoreUnavailable,
         // Only an offline host asks for the exact schema; the tunnel never does.
         embedded::Failure::SchemaMismatch => Failure::Storage,
     }

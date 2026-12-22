@@ -598,17 +598,21 @@ async fn load_stored_voice(
     .map_err(|_| AppError::internal("Audio lookup task stopped"))?
     .map_err(|_| AppError::not_found("Voice memo not found"))?;
     let format = MemoFormat::from_mode(mode).map_err(AppError::bad_request)?;
-    let path = state
-        .lxmf
-        .lock()
-        .ok()
-        .and_then(|manager| {
-            manager
-                .as_ref()
-                .and_then(|m| m.get_received_file(stored_name))
-        })
-        .ok_or_else(|| AppError::not_found("Voice memo not found"))?;
-    Ok((read_bounded_voice_memo(path).await?, format))
+    let data = super::messaging::read_stored_file(state, stored_name, |file| {
+        use std::io::Read;
+        let most = crate::voice_memo::VOICE_MEMO_MAX_AUDIO_BYTES as u64;
+        if file.len() > most {
+            return Some(Err(file.len()));
+        }
+        let mut data = Vec::with_capacity(file.len() as usize);
+        file.take(most + 1).read_to_end(&mut data).ok()?;
+        Some(Ok(data))
+    })
+    .await
+    .map_err(|_| AppError::not_found("Voice memo not found"))?
+    .map_err(|_| AppError::bad_request("Voice memo data is too large"))?;
+    ensure_voice_memo_container_size(data.len())?;
+    Ok((data, format))
 }
 
 fn ensure_voice_memo_container_size(size: usize) -> AppResult<()> {

@@ -1,5 +1,6 @@
 pub mod ratspeak_host
 pub use ratspeak_host::AnnounceSendDisposition
+pub use ratspeak_host::KeystoreChoice
 pub use ratspeak_host::announce
 pub use ratspeak_host::announce_handlers
 pub use ratspeak_host::any_interface_online_cached
@@ -20,6 +21,7 @@ pub use ratspeak_host::maybe_opportunistic_announce_before_user_send_from_origin
 pub use ratspeak_host::mobile_platform
 pub use ratspeak_host::profile
 pub use ratspeak_host::propagation
+pub use ratspeak_host::recovery
 pub use ratspeak_host::reset_activity_for_shutdown
 pub use ratspeak_host::restart_rns_lxmf
 pub use ratspeak_host::rns
@@ -34,6 +36,7 @@ pub use ratspeak_host::shutdown_rns_lxmf
 pub use ratspeak_host::start_channel_hub_service
 pub use ratspeak_host::state
 pub use ratspeak_host::static_nodes
+pub use ratspeak_host::vault
 pub use ratspeak_host::voice
 pub use ratspeak_host::voice_memo
 pub mod ratspeak_host::browser
@@ -386,7 +389,6 @@ pub async fn ratspeak_host::commands::messaging::inspect_image_attachment_stage(
 pub async fn ratspeak_host::commands::messaging::mark_image_attachment_stage_as_file(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::messaging::ImageAttachmentStageArgs) -> ratspeak_host::error::AppResult<ratspeak_api::messaging::StagedAsFile>
 pub async fn ratspeak_host::commands::messaging::mark_read(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String, core::option::Option<alloc::string::String>) -> ratspeak_host::error::AppResult<ratspeak_api::messaging::UnreadTotal>
 pub async fn ratspeak_host::commands::messaging::prepare_image_attachment_stage(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::messaging::PrepareImageAttachmentStageArgs) -> ratspeak_host::error::AppResult<ratspeak_api::messaging::PreparedImage>
-pub fn ratspeak_host::commands::messaging::received_file_export(&ratspeak_runtime::state::AppState, &str) -> ratspeak_host::error::AppResult<(std::path::PathBuf, alloc::string::String, alloc::string::String)>
 pub async fn ratspeak_host::commands::messaging::rename_conversation_thread(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>) -> ratspeak_host::error::AppResult<ratspeak_api::messaging::ConversationThreadsReply>
 pub async fn ratspeak_host::commands::messaging::retry_lxmf_message(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::messaging::RetryLxmfMessageArgs) -> ratspeak_host::error::AppResult<ratspeak_api::messaging::MessageAction>
 pub async fn ratspeak_host::commands::messaging::send_lxmf_message(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::messaging::SendLxmfArgs) -> ratspeak_host::error::AppResult<ratspeak_api::messaging::SendOutcome>
@@ -526,6 +528,8 @@ pub type ratspeak_host::dispatch::Handler = fn(alloc::sync::Arc<ratspeak_runtime
 pub mod ratspeak_host::embedded
 pub enum ratspeak_host::embedded::Failure
 pub ratspeak_host::embedded::Failure::AdoptionFailed
+pub ratspeak_host::embedded::Failure::KeyLost
+pub ratspeak_host::embedded::Failure::KeystoreUnavailable
 pub ratspeak_host::embedded::Failure::LegacyProfile
 pub ratspeak_host::embedded::Failure::NewerSchema
 pub ratspeak_host::embedded::Failure::NoSpace
@@ -617,6 +621,7 @@ pub fn ratspeak_host::events::delivers_live(ratspeak_ipc::message::ClientKind, &
 pub mod ratspeak_host::handover_check
 pub enum ratspeak_host::handover_check::CheckError
 pub ratspeak_host::handover_check::CheckError::Damaged(alloc::string::String)
+pub ratspeak_host::handover_check::CheckError::KeystoreUnavailable
 pub ratspeak_host::handover_check::CheckError::Newer
 impl ratspeak_host::handover_check::CheckError
 pub fn ratspeak_host::handover_check::CheckError::reason(&self) -> &'static str
@@ -629,6 +634,7 @@ pub ratspeak_host::handover_check::Summary::contacts: i64
 pub ratspeak_host::handover_check::Summary::files: alloc::vec::Vec<ratspeak_host::handover_check::KeptFile>
 pub ratspeak_host::handover_check::Summary::identities: i64
 pub ratspeak_host::handover_check::Summary::keys: bool
+pub ratspeak_host::handover_check::Summary::locked: core::option::Option<alloc::string::String>
 pub ratspeak_host::handover_check::Summary::messages: i64
 pub ratspeak_host::handover_check::Summary::schema: i64
 pub fn ratspeak_host::handover_check::has_identity(&std::path::Path) -> bool
@@ -638,6 +644,11 @@ pub mod ratspeak_host::host
 pub enum ratspeak_host::host::ClientTrust
 pub ratspeak_host::host::ClientTrust::AppToken
 pub ratspeak_host::host::ClientTrust::SameUser
+pub enum ratspeak_host::host::KeyFailure
+pub ratspeak_host::host::KeyFailure::KeystoreUnavailable
+pub ratspeak_host::host::KeyFailure::Lost
+impl ratspeak_host::host::KeyFailure
+pub const fn ratspeak_host::host::KeyFailure::reason(self) -> &'static str
 pub struct ratspeak_host::host::Host
 pub ratspeak_host::host::Host::server: alloc::sync::Arc<ratspeak_host::server::Server>
 pub ratspeak_host::host::Host::state: alloc::sync::Arc<ratspeak_runtime::state::AppState>
@@ -659,6 +670,7 @@ pub ratspeak_host::host::HostOptions::adopt_legacy: bool
 pub ratspeak_host::host::HostOptions::alert_sink: core::option::Option<alloc::sync::Arc<dyn ratspeak_host::client_alerts::AlertSink>>
 pub ratspeak_host::host::HostOptions::endpoint: core::option::Option<ratspeak_ipc::endpoint::Endpoint>
 pub ratspeak_host::host::HostOptions::exact_schema: bool
+pub ratspeak_host::host::HostOptions::keystore: ratspeak_vault::opened::KeystoreChoice
 pub ratspeak_host::host::HostOptions::profile: ratspeak_runtime::profile::Profile
 pub ratspeak_host::host::HostOptions::trust: ratspeak_host::server::ClientTrust
 impl ratspeak_host::host::HostOptions
@@ -677,6 +689,7 @@ pub fn ratspeak_host::host::is_legacy_profile(&ratspeak_host::host::HostError) -
 pub fn ratspeak_host::host::is_newer_schema(&ratspeak_host::host::HostError) -> bool
 pub fn ratspeak_host::host::is_profile_busy(&ratspeak_host::host::HostError) -> bool
 pub fn ratspeak_host::host::is_schema_mismatch(&ratspeak_host::host::HostError) -> bool
+pub fn ratspeak_host::host::key_failure(&ratspeak_host::host::HostError) -> core::option::Option<ratspeak_host::host::KeyFailure>
 pub fn ratspeak_host::host::profile_entries(&std::path::Path) -> core::io::error::Result<alloc::vec::Vec<&'static str>>
 pub type ratspeak_host::host::HostError = alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>
 pub mod ratspeak_host::limits
@@ -755,6 +768,16 @@ pub fn ratspeak_host::profile_move::release_private(&std::path::Path, &std::path
 pub fn ratspeak_host::profile_move::staged_root(&std::path::Path) -> core::io::error::Result<core::option::Option<std::path::PathBuf>>
 pub fn ratspeak_host::profile_move::summary(&std::path::Path) -> core::io::error::Result<ratspeak_host::profile_move::Summary>
 pub fn ratspeak_host::profile_move::taken_whole(&std::path::Path) -> core::io::error::Result<()>
+pub mod ratspeak_host::protect
+pub enum ratspeak_host::protect::Unprotected
+pub ratspeak_host::protect::Unprotected::Database(ratspeak_db::cipher::EncryptError)
+pub ratspeak_host::protect::Unprotected::Key(ratspeak_vault::profile_key::ProfileKeyError)
+impl ratspeak_host::protect::Unprotected
+pub fn ratspeak_host::protect::Unprotected::reason(&self) -> &'static str
+pub fn ratspeak_host::protect::Unprotected::short_by(&self) -> core::option::Option<u64>
+pub fn ratspeak_host::protect::check(&std::path::Path) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_host::protect::protect(&std::path::Path, ratspeak_vault::opened::KeystoreChoice, &mut dyn core::ops::function::FnMut(u64)) -> core::result::Result<(), ratspeak_host::protect::Unprotected>
+pub fn ratspeak_host::protect::seal_files(&std::path::Path, &dyn core::ops::function::Fn() -> bool)
 pub mod ratspeak_host::registry
 pub fn ratspeak_host::registry::handler(&str) -> core::option::Option<ratspeak_host::dispatch::Handler>
 pub fn ratspeak_host::registry::names() -> alloc::vec::Vec<&'static str>
@@ -773,6 +796,7 @@ pub fn ratspeak_host::server::Server::is_shutting_down(&self) -> bool
 pub fn ratspeak_host::server::Server::memory_pressure(&self, ratspeak_host::memory::MemoryPressure)
 pub fn ratspeak_host::server::Server::messengers_attached(&self) -> usize
 pub fn ratspeak_host::server::Server::new(alloc::sync::Arc<ratspeak_runtime::state::AppState>, alloc::sync::Arc<ratspeak_host::events::EventBus>, alloc::string::String) -> alloc::sync::Arc<Self>
+pub fn ratspeak_host::server::Server::release_memory_now(&self)
 pub fn ratspeak_host::server::Server::request_shutdown(&self)
 pub fn ratspeak_host::server::Server::request_shutdown_for(&self, &str)
 pub fn ratspeak_host::server::Server::shutdown_reason(&self) -> core::option::Option<alloc::string::String>
@@ -838,6 +862,7 @@ pub ratspeak_host::HostOptions::adopt_legacy: bool
 pub ratspeak_host::HostOptions::alert_sink: core::option::Option<alloc::sync::Arc<dyn ratspeak_host::client_alerts::AlertSink>>
 pub ratspeak_host::HostOptions::endpoint: core::option::Option<ratspeak_ipc::endpoint::Endpoint>
 pub ratspeak_host::HostOptions::exact_schema: bool
+pub ratspeak_host::HostOptions::keystore: ratspeak_vault::opened::KeystoreChoice
 pub ratspeak_host::HostOptions::profile: ratspeak_runtime::profile::Profile
 pub ratspeak_host::HostOptions::trust: ratspeak_host::server::ClientTrust
 impl ratspeak_host::host::HostOptions

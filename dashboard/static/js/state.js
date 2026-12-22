@@ -132,6 +132,7 @@ var _RS_SHELL_COMMANDS = {
     host_start: true,
     host_stop: true,
     host_restart: true,
+    host_recover: true,
     ratspeak_handover: true,
     profile_has_identity: true,
     open_ratspeak: true,

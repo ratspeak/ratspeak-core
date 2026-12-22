@@ -39,6 +39,7 @@ class RatspeakProfileBackupTest {
             // A channel hub's key lies in the clear too, so backups leave it out.
             ".ratspeak/channel_hub/hub_identity_$hash",
             ".ratspeak/channel_hub/hub_identity_$hash.tmp-412-7",
+            ".ratspeak/device.key",
         )) assertTrue(path, RatspeakProfileBackup.isClearSecret(path))
         for (path in listOf(
             null,
@@ -49,6 +50,7 @@ class RatspeakProfileBackupTest {
             ".ratspeak/identities/$hash/files/identity",
             ".ratspeak/identities/identity",
             ".ratspeak/ratspeak.db",
+            ".ratspeak/profile.key",
             ".ratspeak/backups/before-2/ratspeak.db",
             ".ratspeak/backups/before-2/identities/$hash/identity.enc",
             ".ratspeak/backups/before-2/identities/$hash/identity.hwid",
@@ -93,6 +95,48 @@ class RatspeakProfileBackupTest {
             )
             assertEquals(always, walked(clear = false))
             assertEquals(always + clear, walked(clear = true))
+        } finally {
+            data.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aSealedKeyGoesInEveryBackupAndARestoredSecretInNoWalk() {
+        val data = Files.createTempDirectory("backup").toFile().canonicalFile
+        try {
+            fun file(path: String, text: String) = File(data, path).apply { parentFile!!.mkdirs(); writeText(text) }
+            file(".ratspeak/identities/$hash/identity", "RSSEAL1\nsealed")
+            file(".ratspeak/identities/$hash/identity.seed", "RSSEAL2\nsealed")
+            file(".ratspeak/channel_hub/hub_identity_$hash", "RSSEAL")
+            file(".ratspeak/profile.key", "{}")
+            file(".ratspeak/device.key", "x")
+            file(".ratspeak/device.restored", "x")
+
+            fun walked(clear: Boolean) = RatspeakProfileBackup.files(data, data, emptySet(), clear)
+                .filter { it.isFile }.map { it.name }.toSet()
+
+            assertEquals(setOf("identity", "profile.key"), walked(clear = false))
+            assertEquals(
+                setOf("identity", "identity.seed", "hub_identity_$hash", "profile.key", "device.key"),
+                walked(clear = true),
+            )
+        } finally {
+            data.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun anEncryptedProfileIsNamedByItsKeyFileOrTheCopy() {
+        val data = Files.createTempDirectory("profile").toFile()
+        try {
+            val dir = File(data, ".ratspeak").apply { mkdirs() }
+            assertFalse(RatspeakProfileSecrets.encrypted(data))
+            assertEquals(null, RatspeakProfileSecrets.profileId(data))
+            File(dir, "profile.key.copy").writeText("{\n  \"version\": 1,\n  \"profile\": \"$hash\",\n  \"identities\": {}\n}")
+            assertTrue(RatspeakProfileSecrets.encrypted(data))
+            assertEquals(hash, RatspeakProfileSecrets.profileId(data))
+            File(dir, "profile.key").writeText("damaged")
+            assertEquals(hash, RatspeakProfileSecrets.profileId(data))
         } finally {
             data.deleteRecursively()
         }

@@ -47,7 +47,7 @@ fn import_key(args: &ImportNetworkIdentityArgs) -> AppResult<Zeroizing<Vec<u8>>>
             } else {
                 None
             }
-            .or_else(|| crate::commands::identity::base32_decode_text(&text).ok())
+            .or_else(|| ratspeak_runtime::vault::identity_text::base32_decode_text(&text).ok())
             .filter(|key| key.len() == IDENTITY_FILE_BYTES)
             .or_else(|| B64URL.decode(text.as_bytes()).ok().map(Zeroizing::new))
             .filter(|key| key.len() == IDENTITY_FILE_BYTES)
@@ -312,7 +312,7 @@ mod tests {
         let identity = Identity::new();
         let key = identity.get_private_key().unwrap();
         let hex_text = hex::encode(key.as_slice());
-        let base32 = crate::commands::identity::base32_encode_padded(&*key);
+        let base32 = ratspeak_runtime::vault::identity_text::base32_encode_padded(&*key);
         for args in [
             file(&*key),
             text(&hex_text),

@@ -19,6 +19,7 @@ import org.json.JSONObject
 import org.ratspeak.core.client.IRatspeakProfileHandover
 import org.ratspeak.core.client.RatspeakCore
 import org.ratspeak.core.client.RatspeakHandoverManifest
+import org.ratspeak.core.client.RatspeakProfileSecrets
 
 /**
  * Moves Ratspeak's profile here: one owner at a time. With no identity
@@ -42,6 +43,8 @@ internal object RatspeakProfileHandover {
         object Failed : Outcome()
         /** Ratspeak's data is from a newer build; it stays with Ratspeak. */
         object Newer : Outcome()
+        /** Only a recovery phrase opens Ratspeak's data, which stays there: it cannot join identities here. */
+        object Locked : Outcome()
         data class NoSpace(val shortBy: Long) : Outcome()
         /** Ratspeak Core's agreement is not accepted: nothing moved, and the host holds. */
         object Setup : Outcome()
@@ -53,6 +56,7 @@ internal object RatspeakProfileHandover {
             UpdateMessenger -> RatspeakHost.REASON_UPDATE_MESSENGER
             Failed -> RatspeakHost.REASON_HANDOVER
             Newer -> RatspeakHost.REASON_NEWER_SCHEMA
+            Locked -> RatspeakHost.REASON_KEY_LOST
             is NoSpace -> RatspeakCore.noSpace(shortBy)
         }
     }
@@ -249,12 +253,24 @@ internal object RatspeakProfileHandover {
                 val file = remote.open(path) ?: throw IOException("Ratspeak could not open a file")
                 ParcelFileDescriptor.AutoCloseInputStream(file).use { staging.stage(path, it) }
             }
+            if (version >= RatspeakHandoverManifest.SECRETS_FROM) {
+                step.stage = "secrets"
+                val secrets = remote.profileSecrets()
+                for (id in secrets?.keySet().orEmpty()) {
+                    secrets?.getByteArray(id)?.let { RatspeakProfileSecrets.write(context, id, it) }
+                }
+            }
             // The copy opens, passes SQLite's check, and is from a build this one reads.
             step.stage = "check"
             val summary = RatspeakHost.profileSummary(staging.root, integrity = true)
                 ?: throw IOException("the copy could not be read")
-            when (JSONObject(summary).optString("error")) {
-                "" -> Unit
+            val checked = JSONObject(summary)
+            when (checked.optString("error")) {
+                // One Ratspeak could not open either moves whole, for its recovery phrase to open here.
+                "" -> if (checked.optString("locked").isNotEmpty() && RatspeakHost.hasIdentity(context.dataDir)) {
+                    staging.discard()
+                    return@withHandover Outcome.Locked
+                }
                 RatspeakHost.REASON_NEWER_SCHEMA -> {
                     staging.discard()
                     return@withHandover Outcome.Newer
@@ -284,7 +300,7 @@ internal object RatspeakProfileHandover {
     ): List<RatspeakHandoverManifest.Entry>? {
         val found = mutableListOf<RatspeakHandoverManifest.Entry>()
         for (entry in entries) {
-            val listed = if (version >= RatspeakHandoverManifest.VERSION) {
+            val listed = if (version >= RatspeakHandoverManifest.STREAMED_FROM) {
                 streamed(entry)
             } else {
                 oneReply(entry)?.map { RatspeakHandoverManifest.Entry(it, folder = false) } ?: return null

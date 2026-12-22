@@ -22,6 +22,8 @@ use ratspeak_api::identity::{
     HandoverCode, HandoverImported, HandoverOffer, HandoverProgress, HandoverResult,
     OfferedIdentity,
 };
+use ratspeak_runtime::vault::seal::is_sealed_file;
+use ratspeak_runtime::vault::stored::{self, StoredFiles};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
@@ -94,7 +96,7 @@ pub fn move_into(private: &Path, network_root: &Path) -> io::Result<bool> {
             // Across volumes the copy is staged and the original stays until
             // the receipt.
             let partial = incoming.join(format!(".partial-{entry}"));
-            copy_tree(&source, &partial, &|_| true)?;
+            copy_tree(&source, &partial, Keys::Same, &|_| true)?;
             fs::rename(&partial, &target)?;
         }
     }
@@ -444,6 +446,14 @@ fn finish_stage(network_root: &Path) -> io::Result<()> {
         _ => {}
     }
     sync_dir(network_root)?;
+    // An import leaves the staged profile here, a whole take the empty one it replaced.
+    let live = network_root.join(".ratspeak");
+    for left in [
+        finished.join(".ratspeak"),
+        finished.join(REPLACED).join(".ratspeak"),
+    ] {
+        ratspeak_vault::opened::discard(&left, &live);
+    }
     remove_any(&finished)
 }
 
@@ -523,14 +533,29 @@ fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
     sync_dir(path.parent().unwrap_or(Path::new(".")))
 }
 
+/// Whose key a copied tree's sealed files are under.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keys {
+    /// The profile's own, which goes with it.
+    Same,
+    /// This profile's: each is opened and sealed again.
+    Ours,
+}
+
 /// A copy of `source` at `target`, files synced, keeping only what `keep`
 /// accepts (by path relative to `source`). SQLite rebuilds a WAL's index, so
 /// no `-shm` is copied; links are refused.
-fn copy_tree(source: &Path, target: &Path, keep: &dyn Fn(&Path) -> bool) -> io::Result<()> {
+fn copy_tree(
+    source: &Path,
+    target: &Path,
+    keys: Keys,
+    keep: &dyn Fn(&Path) -> bool,
+) -> io::Result<()> {
     fn walk(
         root: &Path,
         source: &Path,
         target: &Path,
+        keys: Keys,
         keep: &dyn Fn(&Path) -> bool,
     ) -> io::Result<()> {
         let meta = fs::symlink_metadata(source)?;
@@ -549,18 +574,26 @@ fn copy_tree(source: &Path, target: &Path, keep: &dyn Fn(&Path) -> bool) -> io::
             fs::set_permissions(target, meta.permissions())?;
             for entry in fs::read_dir(source)? {
                 let entry = entry?;
-                walk(root, &entry.path(), &target.join(entry.file_name()), keep)?;
+                walk(
+                    root,
+                    &entry.path(),
+                    &target.join(entry.file_name()),
+                    keys,
+                    keep,
+                )?;
             }
             sync_dir(target)
         } else if source.to_string_lossy().ends_with("-shm") {
             Ok(())
+        } else if keys == Keys::Ours && is_sealed_file(source)? {
+            stored::carry(source, target)
         } else {
             fs::copy(source, target)?;
             sync_file(target)
         }
     }
     remove_any(target)?;
-    walk(source, source, target, keep)
+    walk(source, source, target, keys, keep)
 }
 
 /// The profile's owner lock, for as long as this lives: a host serving the
@@ -968,11 +1001,11 @@ fn add_identity(state: &AppState, incoming: &Path, hash: &str) -> Result<(), Fai
         return Err(Failed::Staged("its folder is missing".into()));
     }
     let copying = identities.join(format!(".import-{hash}"));
-    copy_tree(&source, &copying, &|relative| {
-        relative
-            .components()
-            .next()
-            .is_none_or(|first| first.as_os_str() != "cache")
+    copy_tree(&source, &copying, Keys::Ours, &|relative| {
+        relative.components().next().is_none_or(|first| {
+            // Attachments follow by name, below.
+            first.as_os_str() != "cache" && first.as_os_str() != "files"
+        })
     })?;
     write_durably(&pending, b"")?;
     fs::rename(&copying, &target)?;
@@ -982,7 +1015,7 @@ fn add_identity(state: &AppState, incoming: &Path, hash: &str) -> Result<(), Fai
     if staged_hub.is_file() {
         let hubs = ratspeak.join("channel_hub");
         fs::create_dir_all(&hubs)?;
-        fs::copy(&staged_hub, hubs.join(&hub_key))?;
+        stored::carry(&staged_hub, &hubs.join(&hub_key))?;
     }
     copy_rows(state, incoming, hash)?;
     files_arrived(state, incoming, hash)?;
@@ -990,19 +1023,19 @@ fn add_identity(state: &AppState, incoming: &Path, hash: &str) -> Result<(), Fai
     Ok(())
 }
 
-/// Where a stored name's file can be: the identity's own files, or the shared
-/// folder from before identities kept their own.
-fn file_homes(root: &Path, hash: &str, name: &str) -> [PathBuf; 2] {
+/// Where an identity's stored files can be: its own folder, or the shared one
+/// from before identities kept their own.
+fn file_homes(root: &Path, hash: &str) -> [PathBuf; 2] {
     [
-        identity_dir(root, hash).join("files").join(name),
-        root.join(".ratspeak/files").join(name),
+        identity_dir(root, hash).join("files"),
+        root.join(".ratspeak/files"),
     ]
 }
 
 pub(crate) fn has_file(root: &Path, hash: &str, name: &str) -> bool {
-    file_homes(root, hash, name)
+    file_homes(root, hash)
         .iter()
-        .any(|path| path.is_file())
+        .any(|dir| StoredFiles::at(dir).is_ok_and(|files| files.contains(name)))
 }
 
 pub(crate) fn plain_name(name: &str) -> bool {
@@ -1032,18 +1065,12 @@ fn staged_file_names(connection: &Connection, hash: &str) -> rusqlite::Result<Ve
         .collect())
 }
 
-/// Copied beside `target` in the stage first, so a crash never leaves half a
-/// file under its real name.
-fn copy_file(incoming: &Path, source: &Path, target: &Path) -> io::Result<()> {
+/// A private file from the staged profile, kept as this one keeps its own.
+fn copy_file(source: &Path, target: &Path) -> io::Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    let name = target.file_name().unwrap_or_default().to_string_lossy();
-    let partial = incoming.join(format!(".partial-file-{name}"));
-    fs::copy(source, &partial)?;
-    sync_file(&partial)?;
-    fs::rename(&partial, target)?;
-    sync_dir(target.parent().unwrap_or(Path::new(".")))
+    stored::carry(source, target)
 }
 
 /// Each named file the copy holds and this profile lacks, to the same home;
@@ -1059,13 +1086,17 @@ fn copy_missing_files(
         if has_file(root, hash, name) {
             continue;
         }
-        let homes = file_homes(root, hash, name);
-        if let Some((source, target)) = file_homes(incoming, hash, name)
-            .into_iter()
-            .zip(homes)
-            .find(|(source, _)| source.is_file())
+        for (source, target) in file_homes(incoming, hash)
+            .iter()
+            .zip(file_homes(root, hash))
         {
-            copy_file(incoming, &source, &target)?;
+            let mut held = match StoredFiles::at(source)?.open(name) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                held => held?,
+            };
+            fs::create_dir_all(&target)?;
+            StoredFiles::at(&target)?.write(name, &mut held)?;
+            break;
         }
     }
     Ok(())
@@ -1440,7 +1471,7 @@ fn merge_identity(state: &AppState, incoming: &Path, hash: &str) -> Result<(), F
             .all(|part| matches!(part, std::path::Component::Normal(_)));
         let (source, target) = (theirs.join(relative), ours.join(relative));
         if plain && source.is_file() && !exists(&target)? {
-            copy_file(incoming, &source, &target)?;
+            copy_file(&source, &target)?;
         }
     }
     let hub_key = format!("hub_identity_{hash}");
@@ -1451,7 +1482,7 @@ fn merge_identity(state: &AppState, incoming: &Path, hash: &str) -> Result<(), F
         .join(".ratspeak/channel_hub")
         .join(&hub_key);
     if staged_hub.is_file() && !exists(&hub)? {
-        copy_file(incoming, &staged_hub, &hub)?;
+        copy_file(&staged_hub, &hub)?;
     }
     with_staged(state, incoming, |connection| {
         connection.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")?;
@@ -1503,10 +1534,9 @@ fn merge_identity(state: &AppState, incoming: &Path, hash: &str) -> Result<(), F
         &theirs.join("lxmf").join(lxmf_core::state_store::FILE_NAME),
         &ours.join("lxmf").join(lxmf_core::state_store::FILE_NAME),
     )?;
-    let ring = theirs.join("ratchets").join("ring");
-    if ring.is_file() {
-        let (ring, _) = rns_identity::ratchet::RatchetRing::load(&ring)
-            .map_err(|error| Failed::Staged(error.to_string()))?;
+    if let Some(ring) = ratspeak_runtime::lxmf::read_ratchets(&theirs)
+        .map_err(|error| Failed::Staged(error.to_string()))?
+    {
         ratspeak_runtime::lxmf::merge_imported_ratchets(&ours, ring.private_keys())?;
     }
     files_arrived(state, incoming, hash)

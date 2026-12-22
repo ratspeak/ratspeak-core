@@ -25,6 +25,9 @@ use crate::seal::SealKey;
 pub const KEY_FILE: &str = "profile.key";
 /// The same again, read when the first is missing or damaged.
 pub const KEY_FILE_COPY: &str = "profile.key.copy";
+/// The device secret, in a backup the platform encrypts end to end or a
+/// direct transfer between phones; `RatspeakProfileBackup` writes it.
+pub const RESTORED_SECRET: &str = "device.restored";
 const VERSION: u32 = 1;
 const MAX_KEY_FILE_BYTES: usize = 1024 * 1024;
 const KEY_LEN: usize = 32;
@@ -49,6 +52,20 @@ pub enum ProfileKeyError {
     Newer(u32),
     #[error("{0}")]
     Io(#[from] io::Error),
+}
+
+impl ProfileKeyError {
+    /// Its kind in one word, for a log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::NotOnThisDevice => "not_on_this_device",
+            Self::KeystoreUnavailable(_) => "keystore_unavailable",
+            Self::WrongKey => "wrong_key",
+            Self::Damaged(_) => "damaged",
+            Self::Newer(_) => "newer",
+            Self::Io(_) => "io",
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -274,6 +291,24 @@ pub fn exists(app_dir: &Path) -> bool {
         .any(|name| app_dir.join(name).exists())
 }
 
+/// What the profile's key file calls it; `None` for a profile without one.
+pub fn name(app_dir: &Path) -> Result<Option<String>, ProfileKeyError> {
+    Ok(load(app_dir)?.map(|file| file.profile))
+}
+
+/// The profile in `app_dir` is being deleted: `keystore` forgets its secret.
+pub fn discard(app_dir: &Path, keystore: &dyn Keystore) -> Result<(), ProfileKeyError> {
+    let Some(file) = load(app_dir)? else {
+        return Ok(());
+    };
+    if file.device.is_none_or(|way| way.store != keystore.name()) {
+        return Ok(());
+    }
+    keystore
+        .delete(&file.profile)
+        .map_err(|error| ProfileKeyError::KeystoreUnavailable(error.to_string()))
+}
+
 /// Forget a key nothing is encrypted under.
 pub fn remove(app_dir: &Path) -> Result<(), ProfileKeyError> {
     for name in [KEY_FILE_COPY, KEY_FILE] {
@@ -341,15 +376,71 @@ pub fn open(
         .ok_or_else(|| {
             ProfileKeyError::KeystoreUnavailable(format!("this host does not use {}", way.store))
         })?;
-    let secret = keystore.read(&file.profile).map_err(|error| match error {
-        KeystoreError::Missing => ProfileKeyError::NotOnThisDevice,
-        KeystoreError::Unavailable(why) => ProfileKeyError::KeystoreUnavailable(why),
-    })?;
-    match unwrap(&way.sealed, &secret, DEVICE, &file.profile) {
-        Ok(key) => Ok(Some(key)),
-        // A secret that opens nothing is as good as none.
-        Err(ProfileKeyError::WrongKey) => Err(ProfileKeyError::NotOnThisDevice),
+    let opened = keystore
+        .read(&file.profile)
+        .map_err(|error| match error {
+            KeystoreError::Missing => ProfileKeyError::NotOnThisDevice,
+            KeystoreError::Unavailable(why) => ProfileKeyError::KeystoreUnavailable(why),
+        })
+        .and_then(
+            |secret| match unwrap(&way.sealed, &secret, DEVICE, &file.profile) {
+                // A secret that opens nothing is as good as none.
+                Err(ProfileKeyError::WrongKey) => Err(ProfileKeyError::NotOnThisDevice),
+                opened => opened,
+            },
+        );
+    match opened {
+        Err(ProfileKeyError::NotOnThisDevice) => {
+            restored(app_dir, &file, &way.sealed, *keystore).map(Some)
+        }
+        Ok(key) => {
+            remove_restored(app_dir);
+            Ok(Some(key))
+        }
         Err(error) => Err(error),
+    }
+}
+
+/// Open with the device secret a protected backup brought along, and put it
+/// in this device's keystore.
+fn restored(
+    app_dir: &Path,
+    file: &KeyFile,
+    sealed: &str,
+    keystore: &dyn Keystore,
+) -> Result<ProfileKey, ProfileKeyError> {
+    let Some(secret) = read_file_bounded(&app_dir.join(RESTORED_SECRET), KEY_LEN)? else {
+        return Err(ProfileKeyError::NotOnThisDevice);
+    };
+    let secret = Zeroizing::new(secret);
+    let key = unwrap(sealed, &secret, DEVICE, &file.profile).map_err(|error| match error {
+        ProfileKeyError::WrongKey => ProfileKeyError::NotOnThisDevice,
+        error => error,
+    })?;
+    let kept = keystore.write(&file.profile, &secret).is_ok()
+        && keystore
+            .read(&file.profile)
+            .is_ok_and(|held| *held == *secret);
+    if kept {
+        remove_restored(app_dir);
+    } else {
+        tracing::warn!(
+            reason = "restored_key_not_kept",
+            "the keystore did not take the restored key; the next start tries again"
+        );
+    }
+    Ok(key)
+}
+
+/// It lies in the clear, so it goes as soon as the keystore has it.
+fn remove_restored(app_dir: &Path) {
+    match std::fs::remove_file(app_dir.join(RESTORED_SECRET)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => tracing::warn!(
+            reason = "restored_key_left",
+            kind = ?error.kind(),
+            "could not remove the restored key"
+        ),
+        _ => {}
     }
 }
 
@@ -477,6 +568,18 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_profile_leaves_no_secret_behind() {
+        let (dir, store, _) = profile();
+        let name = name(dir.path()).unwrap().unwrap();
+        assert!(store.secrets.lock().unwrap().contains_key(&name));
+        discard(dir.path(), &FileKeystore::beside(dir.path())).unwrap();
+        assert!(store.secrets.lock().unwrap().contains_key(&name));
+        discard(dir.path(), &store).unwrap();
+        assert!(store.secrets.lock().unwrap().is_empty());
+        discard(tempfile::tempdir().unwrap().path(), &store).unwrap();
+    }
+
+    #[test]
     fn the_device_opens_what_it_made() {
         let (dir, store, key) = profile();
         let opened = open(dir.path(), &[&store]).unwrap().unwrap();
@@ -488,6 +591,42 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_protected_backup_opens_on_a_new_device_and_leaves_no_secret_behind() {
+        let (dir, store, key) = profile();
+        let file = load_existing(dir.path()).unwrap();
+        let secret = store.read(&file.profile).unwrap();
+        let carried = dir.path().join(RESTORED_SECRET);
+
+        let new_device = Memory::default();
+        std::fs::write(&carried, [7; KEY_LEN]).unwrap();
+        assert!(matches!(
+            open(dir.path(), &[&new_device]),
+            Err(ProfileKeyError::NotOnThisDevice)
+        ));
+        std::fs::write(&carried, &*secret).unwrap();
+        for _ in 0..2 {
+            let opened = open(dir.path(), &[&new_device]).unwrap().unwrap();
+            assert_eq!(opened.0, key.0);
+            assert!(!carried.exists());
+        }
+        // One a stopped backup left on the device that made it.
+        std::fs::write(&carried, &*secret).unwrap();
+        open(dir.path(), &[&store]).unwrap().unwrap();
+        assert!(!carried.exists());
+
+        // Kept while the keystore cannot be reached.
+        std::fs::write(&carried, &*secret).unwrap();
+        new_device
+            .locked
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(
+            open(dir.path(), &[&new_device]),
+            Err(ProfileKeyError::KeystoreUnavailable(_))
+        ));
+        assert!(carried.exists());
     }
 
     #[test]

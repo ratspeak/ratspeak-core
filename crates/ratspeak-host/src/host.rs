@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -11,9 +12,11 @@ use std::time::Duration;
 use ratspeak_ipc::ClientKind;
 use ratspeak_ipc::Endpoint;
 use ratspeak_ipc::transport::Listener;
+use ratspeak_vault::profile_key::ProfileKeyError;
 
 use crate::events::EventBus;
 use crate::limits::HostLimits;
+use crate::protect::Unprotected;
 pub use crate::server::ClientTrust;
 use crate::server::{self, Server};
 use crate::state::AppState;
@@ -29,6 +32,40 @@ pub struct Host {
     gateway: Option<crate::web_gateway::GatewayTask>,
     root: PathBuf,
     limits: HostLimits,
+    sealing: Option<Sealing>,
+}
+
+/// Files from before the profile was encrypted being sealed, on a thread of
+/// its own while the host serves.
+struct Sealing {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Sealing {
+    /// Between files, so what an app asks for comes first.
+    const PAUSE: Duration = Duration::from_millis(5);
+
+    fn start(root: PathBuf) -> Option<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("seal-files".into())
+            .spawn(move || {
+                crate::protect::seal_files(&root, &|| {
+                    std::thread::sleep(Self::PAUSE);
+                    !stopping.load(Ordering::Relaxed)
+                });
+            })
+            .ok()?;
+        Some(Self { stop, thread })
+    }
+
+    async fn stop(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let joined = tokio::task::spawn_blocking(move || self.thread.join());
+        let _ = tokio::time::timeout(Duration::from_secs(5), joined).await;
+    }
 }
 
 /// How a host serves its apps.
@@ -220,13 +257,11 @@ pub fn failure_record(error: &HostError) -> Option<ratspeak_ipc::owner::FailureR
             ..record(failure.reason())
         });
     }
-    if let Some(key) = crate::db::cipher::key_error(error.as_ref()) {
-        use ratspeak_vault::profile_key::ProfileKeyError;
-        return Some(record(match key {
-            ProfileKeyError::KeystoreUnavailable(_) => "keystore_unavailable",
-            ProfileKeyError::Newer(_) => "newer_schema",
-            _ => "key_lost",
-        }));
+    if let Some(failure) = key_failure(error) {
+        return Some(record(failure.reason()));
+    }
+    if key_error(error).is_some() {
+        return Some(record("newer_schema"));
     }
     let newer = error.downcast_ref::<crate::db::NewerSchema>().or_else(|| {
         error
@@ -444,12 +479,13 @@ async fn adopt_if_legacy(
     Ok(())
 }
 
-/// Encrypt what is still plain; a profile that cannot be is served as it is.
+/// Encrypt what is still plain; a profile that cannot be is served as it is,
+/// with why.
 async fn protect(
     root: &Path,
     keystore: crate::KeystoreChoice,
     note: &mut OwnerNote,
-) -> Result<(), HostError> {
+) -> Result<Option<Unprotected>, HostError> {
     let (sizes, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let root = root.to_path_buf();
     let work = tokio::task::spawn_blocking(move || {
@@ -457,14 +493,14 @@ async fn protect(
         let done = crate::protect::protect(&root, keystore, &mut |bytes| {
             let _ = sizes.send(bytes);
         });
-        if let Err(error) = done {
+        let why = done.err();
+        if let Some(error) = &why {
             tracing::warn!(
                 reason = error.reason(),
-                %error,
                 "the profile is not encrypted; the next start tries again"
             );
         }
-        Ok::<_, io::Error>(())
+        Ok::<_, io::Error>(why)
     });
     while let Some(bytes) = heard.recv().await {
         // Not `Adopting`: apps from before this describe that as a move from 1.x.
@@ -474,16 +510,48 @@ async fn protect(
             Some(bytes),
         );
     }
-    work.await
+    let why = work
+        .await
         .map_err(|_| io::Error::other("the encryption task panicked"))??;
-    Ok(())
+    Ok(why)
+}
+
+/// Why an encrypted profile did not open here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyFailure {
+    /// This device has no key for it: only `recovery::recover` opens it.
+    Lost,
+    /// The device's keystore did not answer; a later start may work.
+    KeystoreUnavailable,
+}
+
+impl KeyFailure {
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Lost => "key_lost",
+            Self::KeystoreUnavailable => "keystore_unavailable",
+        }
+    }
+}
+
+pub fn key_failure(error: &HostError) -> Option<KeyFailure> {
+    match key_error(error)? {
+        ProfileKeyError::Newer(_) => None,
+        ProfileKeyError::KeystoreUnavailable(_) => Some(KeyFailure::KeystoreUnavailable),
+        _ => Some(KeyFailure::Lost),
+    }
+}
+
+fn key_error(error: &HostError) -> Option<&ProfileKeyError> {
+    crate::db::cipher::key_error(error.as_ref())
 }
 
 /// True when `error` means the profile's database was written by a newer
 /// Ratspeak Core, which this build refuses before writing anything.
 pub fn is_newer_schema(error: &HostError) -> bool {
     use crate::db::NewerSchema;
-    error.is::<NewerSchema>()
+    matches!(key_error(error), Some(ProfileKeyError::Newer(_)))
+        || error.is::<NewerSchema>()
         || error
             .downcast_ref::<io::Error>()
             .and_then(io::Error::get_ref)
@@ -541,6 +609,9 @@ impl Host {
         let root = claim(&data_root)?;
         match Self::launch(data_root, options, host_version.into(), &limits).await {
             Ok((state, server, serving)) => {
+                let sealing = (!state.profile().is_offline())
+                    .then(|| Sealing::start(root.clone()))
+                    .flatten();
                 #[cfg(feature = "web-gateway")]
                 let gateway = ratspeak_runtime::browser_access::OFFERED.then(|| {
                     crate::web_gateway::GatewayTask::spawn(
@@ -556,6 +627,7 @@ impl Host {
                     serving,
                     #[cfg(feature = "web-gateway")]
                     gateway,
+                    sealing,
                     root,
                     limits,
                 })
@@ -688,17 +760,19 @@ impl Host {
         let bus = EventBus::with_limits(uuid::Uuid::new_v4().simple().to_string(), limits);
         // A profile handed over whole is adopted like one found in place.
         *stage = "adoption";
+        let mut unprotected = None;
         let opened = match adopt_if_legacy(&data_root, options.adopt_legacy && !offline, note).await
         {
             Ok(()) => {
                 *stage = "storage";
                 let protected = if offline {
-                    Ok(())
+                    Ok(None)
                 } else {
                     protect(&data_root, options.keystore, note).await
                 };
                 match protected {
-                    Ok(()) => {
+                    Ok(why) => {
+                        unprotected = why;
                         crate::init_core_as(data_root.clone(), bus.clone(), limits, options.profile)
                             .await
                     }
@@ -709,6 +783,10 @@ impl Host {
         };
         let state = match opened {
             Ok(state) => state,
+            // It stays here, unreceipted, for its recovery phrase to open.
+            Err(error) if taken && key_failure(&error) == Some(KeyFailure::Lost) => {
+                return Err(error);
+            }
             // Nothing runs on it yet: Ratspeak's offer stands, unreceipted.
             Err(error) if taken => {
                 *detail = Some(failure_detail(&error, &data_root, stage, &host_version));
@@ -762,6 +840,9 @@ impl Host {
             tokio::task::spawn_blocking(move || crate::profile_move::taken_whole(&root)).await??;
         }
         let server = Server::with_options(Arc::clone(&state), bus, host_version, limits, options);
+        if let Ok(Some(on)) = crate::db::cipher::profile_encrypted(&data_root) {
+            server.report_encryption(on, unprotected.as_ref());
+        }
         let serving =
             listener.map(|listener| tokio::spawn(server::serve(Arc::clone(&server), listener)));
         Ok((state, server, serving))
@@ -821,6 +902,9 @@ impl Host {
         }
         if let Some(serving) = self.serving {
             let _ = serving.await;
+        }
+        if let Some(sealing) = self.sealing {
+            sealing.stop().await;
         }
         let state = self.state;
         // The offline host ran no runtime: stopping is the pool and the lock.

@@ -10,17 +10,20 @@ publish.workspace = true
 [features]
 # The device's keystore and the profile keys opened with it: for hosts, which
 # open profiles. An app's window does not.
-keystore = ["dep:keyring", "dep:core-foundation", "dep:core-foundation-sys", "dep:security-framework-sys", "dep:jni"]
+keystore = ["dep:rns-ratkey", "dep:keyring", "dep:core-foundation", "dep:core-foundation-sys", "dep:security-framework-sys", "dep:jni"]
 
 [dependencies]
 argon2 = "0.5"
 base64 = { workspace = true }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 hex = { workspace = true }
+ratspeak-api = { workspace = true }
 rns-crypto = { workspace = true }
 rns-identity = { workspace = true }
+rns-ratkey = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.11"
 thiserror = { workspace = true }
 tracing = { workspace = true }
 uuid = { version = "1", features = ["v4"] }

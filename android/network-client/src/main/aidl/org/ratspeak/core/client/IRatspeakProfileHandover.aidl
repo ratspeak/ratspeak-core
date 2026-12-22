@@ -34,9 +34,9 @@ interface IRatspeakProfileHandover {
     // New calls go last: their order is the wire's.
 
     /**
-     * The newest hand-over this Ratspeak speaks, 2 from Ratspeak 2.0.1: it
-     * adds `manifest`. Ratspeak 2.0.0 knows no such call: it answers 0, or
-     * the call fails.
+     * The newest hand-over this Ratspeak speaks: 2, from Ratspeak 2.0.1, adds
+     * `manifest`, and 3 `profileSecrets`. Ratspeak 2.0.0 knows no such call:
+     * it answers 0, or the call fails.
      */
     int handoverVersion();
     /**
@@ -45,4 +45,10 @@ interface IRatspeakProfileHandover {
      * format, so no reply size limits it. Refused while busy.
      */
     ParcelFileDescriptor manifest(String relativeDir);
+    /**
+     * What opens the encrypted profile on this phone, its name to the secret
+     * (`getByteArray`); empty for one that is not encrypted or that Ratspeak
+     * cannot open either. Refused while busy.
+     */
+    Bundle profileSecrets();
 }

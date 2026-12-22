@@ -139,10 +139,9 @@ fn with_store<T>(
     }
     match run(&NativeKeystore) {
         // A Linux computer may have no keyring, or none before anyone signs in.
-        Err(ProfileKeyError::KeystoreUnavailable(why)) if cfg!(target_os = "linux") => {
+        Err(ProfileKeyError::KeystoreUnavailable(_)) if cfg!(target_os = "linux") => {
             tracing::warn!(
                 reason = "no_keyring",
-                %why,
                 "keeping the profile's device key in a file beside it"
             );
             run(&file)
@@ -156,6 +155,25 @@ fn with_store<T>(
 pub fn forget(app_dir: &Path) {
     if let Ok(dir) = app_dir.canonicalize() {
         held().remove(&dir);
+    }
+}
+
+/// The profile in `app_dir`, which is not the one in `live`, is being deleted:
+/// this device forgets its key.
+pub fn discard(app_dir: &Path, live: &Path) {
+    forget(app_dir);
+    let gone = profile_key::name(app_dir).and_then(|name| {
+        if name.is_none() || name == profile_key::name(live)? {
+            return Ok(());
+        }
+        profile_key::discard(app_dir, &NativeKeystore)
+    });
+    if let Err(error) = gone {
+        tracing::warn!(
+            reason = "device_key_left",
+            kind = error.kind(),
+            "a deleted profile's key stays in the keystore"
+        );
     }
 }
 

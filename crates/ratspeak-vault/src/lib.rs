@@ -4,12 +4,16 @@
 //! holds one process-wide job permit, including work detached by async cancellation.
 
 pub mod backup;
+pub mod identity_text;
 #[cfg(feature = "keystore")]
 pub mod native;
 #[cfg(feature = "keystore")]
 pub mod opened;
 pub mod profile_key;
+#[cfg(feature = "keystore")]
+pub mod recovery;
 pub mod seal;
+pub mod stored;
 mod stretch;
 
 use argon2::Params;
@@ -37,6 +41,7 @@ pub const MAX_HEX_IMPORT_BYTES: usize = 2 * MAX_IDENTITY_IMPORT_BYTES;
 pub const MAX_OUTER_WHITESPACE_BYTES: usize = 4096;
 pub const MAX_PASSCODE_BYTES: usize = 1024;
 pub const MAX_SEED_BYTES: usize = 4096;
+const PRIVATE_KEY_BYTES: usize = 64;
 pub const SEED_FILE: &str = "identity.seed";
 /// Wrong PINs, counted across restarts, before the identity is erased.
 pub const MAX_PIN_ATTEMPTS: u8 = 10;
@@ -686,7 +691,7 @@ impl VaultJob {
             ));
         }
         transition_checkpoint("before_unprotect_key", false)?;
-        let witness = strict_write(&id, unlocked.key())?;
+        let witness = write_secret(&id, unlocked.key())?;
         transition_checkpoint("after_unprotect_key", false)?;
         if read_plain_identity_key(&id)?[..] != unlocked.key()[..] {
             return Err(VaultError::RecoveryRequired(
@@ -762,6 +767,35 @@ fn strict_write(path: &Path, bytes: &[u8]) -> Result<DurableFileReceipt, VaultEr
         }
     })
 }
+/// [`strict_write`], sealed where the profile has a key.
+fn write_secret(path: &Path, bytes: &[u8]) -> Result<DurableFileReceipt, VaultError> {
+    strict_write(path, &stored::sealed_for(path, bytes).map_err(io_error)?)
+}
+/// Keep `identity`'s private key at `path`.
+pub fn write_identity_key(path: &Path, identity: &Identity) -> Result<(), VaultError> {
+    let key = identity
+        .get_private_key()
+        .ok_or_else(|| VaultError::InvalidFormat("identity has no private key".into()))?;
+    write_secret(path, &key[..]).map(drop)
+}
+/// The identity whose private key is kept at `path`.
+pub fn read_identity(path: &Path) -> Result<Identity, VaultError> {
+    Identity::from_private_key(&read_plain_identity_key(path)?[..])
+        .map_err(|_| VaultError::InvalidFormat("private identity".into()))
+}
+/// Seal the key and phrase in `id_dir` that are still plain.
+pub fn seal_identity(id_dir: &Path) -> Result<(), VaultError> {
+    for (file, max) in [("identity", PRIVATE_KEY_BYTES), (SEED_FILE, MAX_SEED_BYTES)] {
+        stored::seal_small(&id_dir.join(file), max).map_err(io_error)?;
+    }
+    Ok(())
+}
+/// Seal the private key at `path`, if it is there and plain.
+pub fn seal_identity_key(path: &Path) -> Result<(), VaultError> {
+    stored::seal_small(path, PRIVATE_KEY_BYTES)
+        .map(drop)
+        .map_err(io_error)
+}
 fn cleanup(path: &Path, witness: &DurableFileReceipt) -> Result<(), VaultError> {
     durable_remove(path, witness)
         .map(|_| ())
@@ -790,12 +824,10 @@ pub fn read_vault(path: &Path) -> Result<EncryptedVault, VaultError> {
     Ok(v)
 }
 pub fn read_plain_identity_key(path: &Path) -> Result<KeyBox, VaultError> {
-    let bytes = Zeroizing::new(
-        read_file_bounded(path, 64)
-            .map_err(io_error)?
-            .ok_or_else(|| VaultError::Io("identity not found".into()))?,
-    );
-    if bytes.len() != 64 {
+    let bytes = stored::read_small(path, PRIVATE_KEY_BYTES)
+        .map_err(io_error)?
+        .ok_or_else(|| VaultError::Io("identity not found".into()))?;
+    if bytes.len() != PRIVATE_KEY_BYTES {
         return Err(VaultError::InvalidFormat(
             "private identity must be exactly 64 bytes".into(),
         ));
@@ -807,14 +839,12 @@ pub fn read_plain_identity_key(path: &Path) -> Result<KeyBox, VaultError> {
     Ok(key)
 }
 fn read_seed(path: &Path) -> Result<Option<Zeroizing<String>>, VaultError> {
-    read_file_bounded(path, MAX_SEED_BYTES)
+    stored::read_small(path, MAX_SEED_BYTES)
         .map_err(io_error)?
         .map(|bytes| {
-            let value = Zeroizing::new(
-                String::from_utf8(bytes)
-                    .map_err(|_| VaultError::InvalidFormat("seed utf8".into()))?,
-            );
-            Ok(Zeroizing::new(value.trim().to_string()))
+            let phrase = std::str::from_utf8(&bytes)
+                .map_err(|_| VaultError::InvalidFormat("seed utf8".into()))?;
+            Ok(Zeroizing::new(phrase.trim().to_string()))
         })
         .transpose()
 }
@@ -822,7 +852,7 @@ fn write_seed_file(path: &Path, phrase: &str) -> Result<(), VaultError> {
     if phrase.len() > MAX_SEED_BYTES {
         return Err(VaultError::InvalidFormat("seed exceeds size limit".into()));
     }
-    strict_write(path, phrase.as_bytes())?;
+    write_secret(path, phrase.as_bytes())?;
     if read_seed(path)?.as_deref().map(String::as_str) != Some(phrase.trim()) {
         return Err(VaultError::RecoveryRequired(
             "seed verification failed".into(),

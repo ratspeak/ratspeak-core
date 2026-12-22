@@ -153,9 +153,35 @@ pub fn ratspeak_db::adoption::adopt(&std::path::Path, &mut dyn core::ops::functi
 pub fn ratspeak_db::adoption::free_space(&std::path::Path) -> core::io::error::Result<u64>
 pub fn ratspeak_db::adoption::legacy_schema(&std::path::Path) -> core::result::Result<core::option::Option<i64>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn ratspeak_db::adoption::record(&std::path::Path) -> core::option::Option<ratspeak_db::adoption::AdoptionRecord>
+pub fn ratspeak_db::adoption::remove_copy(&std::path::Path) -> core::io::error::Result<()>
 pub fn ratspeak_db::adoption::settle(&std::path::Path) -> core::io::error::Result<core::option::Option<ratspeak_db::adoption::AdoptionRecord>>
 pub fn ratspeak_db::adoption::space_needed(&std::path::Path) -> core::io::error::Result<u64>
 pub fn ratspeak_db::adoption::stored_schema(&std::path::Path) -> core::result::Result<core::option::Option<i64>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
+pub mod ratspeak_db::cipher
+pub enum ratspeak_db::cipher::EncryptError
+pub ratspeak_db::cipher::EncryptError::Io(core::io::error::Error)
+pub ratspeak_db::cipher::EncryptError::Mismatch(&'static str)
+pub ratspeak_db::cipher::EncryptError::NoSpace
+pub ratspeak_db::cipher::EncryptError::NoSpace::available: u64
+pub ratspeak_db::cipher::EncryptError::NoSpace::needed: u64
+pub ratspeak_db::cipher::EncryptError::Sqlite(rusqlite::error::Error)
+pub struct ratspeak_db::cipher::DbKey
+impl ratspeak_db::cipher::DbKey
+pub fn ratspeak_db::cipher::DbKey::apply(&self, &rusqlite::Connection) -> rusqlite::Result<()>
+pub fn ratspeak_db::cipher::DbKey::of(&ratspeak_vault::profile_key::ProfileKey) -> Self
+impl core::fmt::Debug for ratspeak_db::cipher::DbKey
+pub fn ratspeak_db::cipher::DbKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for ratspeak_db::cipher::DbKey
+pub fn ratspeak_db::cipher::DbKey::drop(&mut self)
+impl zeroize::Zeroize for ratspeak_db::cipher::DbKey
+pub fn ratspeak_db::cipher::DbKey::zeroize(&mut self)
+pub fn ratspeak_db::cipher::attach(&rusqlite::Connection, &std::path::Path, &str) -> rusqlite::Result<()>
+pub fn ratspeak_db::cipher::encrypt(&std::path::Path, &ratspeak_db::cipher::DbKey) -> core::result::Result<bool, ratspeak_db::cipher::EncryptError>
+pub fn ratspeak_db::cipher::is_encrypted(&std::path::Path) -> core::io::error::Result<core::option::Option<bool>>
+pub fn ratspeak_db::cipher::key_error<'a>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_db::cipher::open(impl core::convert::AsRef<std::path::Path>) -> rusqlite::Result<rusqlite::Connection>
+pub fn ratspeak_db::cipher::open_with_flags(impl core::convert::AsRef<std::path::Path>, rusqlite::OpenFlags) -> rusqlite::Result<rusqlite::Connection>
+pub fn ratspeak_db::cipher::profile_encrypted(&std::path::Path) -> core::io::error::Result<core::option::Option<bool>>
 pub mod ratspeak_db::db
 pub use ratspeak_db::db::BlockedContactRecord
 pub use ratspeak_db::db::ChannelHistoryEvent
@@ -636,6 +662,7 @@ pub fn ratspeak_db::db::settle_failure(&ratspeak_db::DbPool, &str, &str, bool, b
 pub async fn ratspeak_db::db::spawn_db<F, R>(ratspeak_db::DbPool, F) -> core::result::Result<R, tokio::runtime::task::error::JoinError> where F: core::ops::function::FnOnce(ratspeak_db::DbPool) -> R + core::marker::Send + 'static, R: core::marker::Send + 'static
 pub async fn ratspeak_db::db::spawn_db_with_lease<F, R, L>(ratspeak_db::DbPool, L, F) -> core::result::Result<R, tokio::runtime::task::error::JoinError> where F: core::ops::function::FnOnce(ratspeak_db::DbPool) -> R + core::marker::Send + 'static, R: core::marker::Send + 'static, L: core::marker::Send + 'static
 pub fn ratspeak_db::db::stored_audio_mode(&ratspeak_db::DbPool, &str, &str) -> core::result::Result<u8, alloc::string::String>
+pub fn ratspeak_db::db::stored_file_names(&ratspeak_db::DbPool, &str) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub fn ratspeak_db::db::stored_version(&rusqlite::Connection) -> core::result::Result<core::option::Option<i64>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn ratspeak_db::db::touch_identity_activity(&ratspeak_db::DbPool, &str, &[(alloc::string::String, f64, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>)]) -> usize
 pub fn ratspeak_db::db::touch_identity_activity_for_service(&ratspeak_db::DbPool, &str, &[(alloc::string::String, f64, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>)], core::option::Option<&str>, &str) -> usize
@@ -1145,6 +1172,7 @@ pub fn ratspeak_db::settle_failure(&ratspeak_db::DbPool, &str, &str, bool, bool,
 pub async fn ratspeak_db::spawn_db<F, R>(ratspeak_db::DbPool, F) -> core::result::Result<R, tokio::runtime::task::error::JoinError> where F: core::ops::function::FnOnce(ratspeak_db::DbPool) -> R + core::marker::Send + 'static, R: core::marker::Send + 'static
 pub async fn ratspeak_db::spawn_db_with_lease<F, R, L>(ratspeak_db::DbPool, L, F) -> core::result::Result<R, tokio::runtime::task::error::JoinError> where F: core::ops::function::FnOnce(ratspeak_db::DbPool) -> R + core::marker::Send + 'static, R: core::marker::Send + 'static, L: core::marker::Send + 'static
 pub fn ratspeak_db::stored_audio_mode(&ratspeak_db::DbPool, &str, &str) -> core::result::Result<u8, alloc::string::String>
+pub fn ratspeak_db::stored_file_names(&ratspeak_db::DbPool, &str) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub fn ratspeak_db::stored_version(&rusqlite::Connection) -> core::result::Result<core::option::Option<i64>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn ratspeak_db::touch_identity_activity(&ratspeak_db::DbPool, &str, &[(alloc::string::String, f64, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>)]) -> usize
 pub fn ratspeak_db::touch_identity_activity_for_service(&ratspeak_db::DbPool, &str, &[(alloc::string::String, f64, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>)], core::option::Option<&str>, &str) -> usize
