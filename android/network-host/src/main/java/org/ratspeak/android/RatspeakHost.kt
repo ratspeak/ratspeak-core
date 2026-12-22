@@ -25,6 +25,8 @@ object RatspeakHost {
     const val REASON_UPDATE_MESSENGER = "update_messenger"
     /** This phone lost what opens the profile: a recovery phrase does. */
     const val REASON_KEY_LOST = "key_lost"
+    /** Its passcode was not typed since the phone started. */
+    const val REASON_PASSCODE_NEEDED = "passcode_needed"
     /** The Keystore did not answer; a later start may work. */
     const val REASON_KEYSTORE_UNAVAILABLE = "keystore_unavailable"
     /** Moving the profile from Ratspeak failed; the next start tries again. */

@@ -450,7 +450,7 @@ impl Server {
     fn identity(&self) -> IdentityState {
         let active = helpers::active_identity_id(&self.state);
         IdentityState {
-            locked: self.state.hw_locked_hash().is_some(),
+            locked: self.state.app_locked() || self.state.hw_locked_hash().is_some(),
             active: (!active.is_empty()).then_some(active),
         }
     }
@@ -617,6 +617,7 @@ impl Server {
                 .any(|client| client.kind == ClientKind::NetworkApp && client.visible);
             (visible, messenger, network)
         };
+        self.state.app_windows_visible(visible);
         self.state.set_network_app_visible(network);
         self.network_visible.store(network, Ordering::SeqCst);
         if visible && !self.any_visible.swap(visible, Ordering::SeqCst) {
@@ -824,6 +825,14 @@ fn answers(name: &str) -> bool {
 
 /// Commands that do not depend on the identity session.
 const SESSION_FREE: &[&str] = &[
+    // The lock over the whole app.
+    "api_app_lock",
+    "app_in_use",
+    "lock_app",
+    "recover_app_lock",
+    "remove_app_passcode",
+    "set_app_lock_minutes",
+    "set_app_passcode",
     "host_info",
     "host_clients",
     "api_set_foreground",
@@ -868,6 +877,14 @@ const SESSION_FREE: &[&str] = &[
 /// identity management (unlock, switch, add, remove). The rest is the locked
 /// identity's and waits for the unlock.
 const LOCK_FREE: &[&str] = &[
+    // The lock over the whole app.
+    "api_app_lock",
+    "app_in_use",
+    "lock_app",
+    "recover_app_lock",
+    "remove_app_passcode",
+    "set_app_lock_minutes",
+    "set_app_passcode",
     // Your devices: the device's, not an identity's.
     "api_bridge",
     "set_bridge_share",
@@ -1518,14 +1535,18 @@ async fn forward_events(
     let wanted = |event: &EventEnvelope| !alerts_only || events::alerts_need(&event.name);
     let bus = &server.bus;
     let mut live = subscription.live;
+    // An event a locked app's client did not get: it reloads once it opens.
+    let mut withheld = false;
     match subscription.replay {
         Ok(missed) => {
             for event in missed {
-                if events::delivers_event(kind, &event)
-                    && wanted(&event)
-                    && !send_event(&outbound, &event).await
-                {
-                    return;
+                if !events::delivers_event(kind, &event) || !wanted(&event) {
+                    continue;
+                }
+                match events::while_locked(&server.state, &event) {
+                    Some(event) if !send_event(&outbound, &event).await => return,
+                    Some(_) => {}
+                    None => withheld = true,
                 }
             }
         }
@@ -1540,11 +1561,25 @@ async fn forward_events(
             // An event still queued here when its session ended is dropped.
             Ok(event) if !bus.is_current(&event) => {}
             Ok(event) => {
-                if events::delivers_live(kind, &event, server.kind_visible(kind))
-                    && wanted(&event)
-                    && !send_event(&outbound, &event).await
+                if !events::delivers_live(kind, &event, server.kind_visible(kind))
+                    || !wanted(&event)
                 {
-                    return;
+                    continue;
+                }
+                match events::while_locked(&server.state, &event) {
+                    Some(event) if !send_event(&outbound, &event).await => return,
+                    Some(_) => {}
+                    None => withheld = true,
+                }
+                // Ratspeak 2.0 finds a lock by reloading, and every page what it missed.
+                if event.name == <ratspeak_api::events::AppLockChanged as ratspeak_api::Event>::NAME
+                {
+                    let locked = event.payload["locked"] == true;
+                    if (locked || std::mem::take(&mut withheld))
+                        && !send_resync(bus, &outbound, ResyncReason::Gap).await
+                    {
+                        return;
+                    }
                 }
             }
             // A client too slow for the live queue reloads instead.

@@ -278,6 +278,18 @@ pub async fn api_startup_progress(state: State<'_, Arc<AppState>>) -> AppResult<
     let mut stage = state.get_startup_stage();
     let mut locked = state.hw_locked_hash();
     let mut kind = None;
+    if state.app_locked() {
+        // What every page since 2.0 draws its lock from.
+        return Ok(StartupProgress {
+            stage: "hw_locked".into(),
+            hw_locked: Some(crate::helpers::active_identity_id(&state)),
+            hw_locked_kind: Some(ratspeak_api::identity::LockKind::Passcode),
+            storage_warning: None,
+            profile_lock_warning: None,
+            rns_config_notice: None,
+            stamp: state.announce_stamp_status(),
+        });
+    }
     if let Some(h) = locked.as_deref() {
         kind = crate::commands::identity::protected_identity_kind(&state, h);
         if kind.is_none() {

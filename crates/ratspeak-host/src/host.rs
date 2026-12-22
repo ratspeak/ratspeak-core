@@ -521,6 +521,9 @@ async fn protect(
 pub enum KeyFailure {
     /// This device has no key for it: only `recovery::recover` opens it.
     Lost,
+    /// It has a passcode nobody typed since the device started:
+    /// `recovery::unlock` opens it.
+    PasscodeNeeded,
     /// The device's keystore did not answer; a later start may work.
     KeystoreUnavailable,
 }
@@ -529,6 +532,7 @@ impl KeyFailure {
     pub const fn reason(self) -> &'static str {
         match self {
             Self::Lost => "key_lost",
+            Self::PasscodeNeeded => "passcode_needed",
             Self::KeystoreUnavailable => "keystore_unavailable",
         }
     }
@@ -537,6 +541,7 @@ impl KeyFailure {
 pub fn key_failure(error: &HostError) -> Option<KeyFailure> {
     match key_error(error)? {
         ProfileKeyError::Newer(_) => None,
+        ProfileKeyError::PasscodeNeeded => Some(KeyFailure::PasscodeNeeded),
         ProfileKeyError::KeystoreUnavailable(_) => Some(KeyFailure::KeystoreUnavailable),
         _ => Some(KeyFailure::Lost),
     }
@@ -791,7 +796,13 @@ impl Host {
         let state = match opened {
             Ok(state) => state,
             // It stays here, unreceipted, for its recovery phrase to open.
-            Err(error) if taken && key_failure(&error) == Some(KeyFailure::Lost) => {
+            Err(error)
+                if taken
+                    && matches!(
+                        key_failure(&error),
+                        Some(KeyFailure::Lost | KeyFailure::PasscodeNeeded)
+                    ) =>
+            {
                 return Err(error);
             }
             // Nothing runs on it yet: Ratspeak's offer stands, unreceipted.

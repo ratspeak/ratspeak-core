@@ -13,6 +13,7 @@ pub mod announce_pacing;
 mod announce_stamps;
 pub mod audio_device;
 
+pub mod app_lock;
 pub mod blackhole;
 pub mod bridge;
 pub mod browser_access;

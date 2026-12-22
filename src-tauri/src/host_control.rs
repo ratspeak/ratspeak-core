@@ -55,6 +55,8 @@ const SETUP_NEEDED_EXIT: i32 = 7;
 const TURNED_OFF_EXIT: i32 = 8;
 /// An encrypted profile this device has no key for; `host_recover` opens it.
 const KEY_LOST_EXIT: i32 = 10;
+/// Its passcode was not typed since the computer started; `host_unlock` takes it.
+const PASSCODE_NEEDED_EXIT: i32 = 11;
 
 /// Ratspeak Core's hosts adopt a Ratspeak 1.x profile; nothing else starts one
 /// that may.
@@ -252,6 +254,7 @@ fn restarts_after(code: Option<i32>) -> bool {
                 | SETUP_NEEDED_EXIT
                 | TURNED_OFF_EXIT
                 | KEY_LOST_EXIT
+                | PASSCODE_NEEDED_EXIT
         )
     )
 }
@@ -732,6 +735,17 @@ pub async fn host_recover(
     serve_opened(shell).await
 }
 
+/// Open the profile with its passcode, the first time since the device
+/// started, then start its host.
+#[tauri::command]
+pub async fn host_unlock(shell: State<'_, Shell>, passcode: Secret) -> Result<Value, ShellError> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ratspeak_shell::recovery::unlock(shell.data_root(), passcode).await?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    ratspeak_shell::recovery::unlock(&host_binary().await?, shell.data_root(), passcode).await?;
+    serve_opened(shell).await
+}
+
 /// Delete the encrypted profile nothing here opens, then start a host, which
 /// begins a new one.
 #[tauri::command]
@@ -836,6 +850,9 @@ mod tests {
         )));
         assert!(ratspeakd.contains(&format!("const EXIT_TURNED_OFF: u8 = {TURNED_OFF_EXIT};")));
         assert!(ratspeakd.contains(&format!("const EXIT_KEY_LOST: u8 = {KEY_LOST_EXIT};")));
+        assert!(ratspeakd.contains(&format!(
+            "const EXIT_PASSCODE_NEEDED: u8 = {PASSCODE_NEEDED_EXIT};"
+        )));
         assert!(ratspeakd.contains(&format!("\"{ADOPT_ARG}\" => adopt = true")));
         assert!(ratspeakd.contains(&format!(
             "\"{CORE_AGREEMENT_ARG}\" => core_agreement = true"

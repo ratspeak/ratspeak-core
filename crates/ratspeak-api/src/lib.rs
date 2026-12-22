@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub mod activity;
+pub mod app_lock;
 pub mod attention;
 pub mod bridge;
 pub mod browser;
@@ -127,6 +128,7 @@ pub const MESSENGER_COMMANDS: &[&str] = &[
     "add_contact",
     "add_paper_message",
     "api_adoption_notice_seen",
+    "api_app_lock",
     "api_app_settings",
     "api_ble_peer_available",
     "api_ble_peer_status",
@@ -174,6 +176,7 @@ pub const MESSENGER_COMMANDS: &[&str] = &[
     "api_startup_progress",
     "api_trusted_link_hosts",
     "api_version",
+    "app_in_use",
     "append_attachment_stage",
     "audio_attach",
     "audio_detach",
@@ -213,6 +216,7 @@ pub const MESSENGER_COMMANDS: &[&str] = &[
     "inspect_image_attachment_stage",
     "join_channel",
     "join_official_server",
+    "lock_app",
     "mark_channel_room_read",
     "mark_game_read",
     "mark_image_attachment_stage_as_file",
@@ -222,6 +226,7 @@ pub const MESSENGER_COMMANDS: &[&str] = &[
     "pause_interface",
     "prepare_image_attachment_stage",
     "preview_paper_message",
+    "recover_app_lock",
     "refresh_channel_directory",
     "refresh_propagation_nodes",
     "register_client_alerts",
@@ -407,6 +412,7 @@ pub trait CommandVisitor {
 /// Calls `visitor` once for every command.
 pub fn visit_commands(visitor: &mut impl CommandVisitor) {
     activity::visit_commands(visitor);
+    app_lock::visit_commands(visitor);
     bridge::visit_commands(visitor);
     browser::visit_commands(visitor);
     channel_hub::visit_commands(visitor);
@@ -494,8 +500,9 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    const SOURCES: [&str; 17] = [
+    const SOURCES: [&str; 18] = [
         include_str!("activity.rs"),
+        include_str!("app_lock.rs"),
         include_str!("attention.rs"),
         include_str!("bridge.rs"),
         include_str!("channel_hub.rs"),

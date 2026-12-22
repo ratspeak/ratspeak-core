@@ -96,6 +96,11 @@ pub async fn dispatch(state: Arc<AppState>, name: &str, args: Value) -> Result<R
             format!("unknown command `{name}`"),
         )
     })?;
+    if let Some(locked) = crate::commands::app_lock::refusal(&state, name) {
+        let mut args = args;
+        ratspeak_ipc::scrub(&mut args);
+        return Err(locked);
+    }
     let args = match args {
         Value::Object(map) => map,
         Value::Null => Map::new(),

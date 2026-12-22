@@ -188,6 +188,14 @@
         "type": "array"
       }
     },
+    "api_app_lock": {
+      "args": {
+        "$ref": "#/inputs/GetAppLock"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
+      }
+    },
     "api_app_settings": {
       "args": {
         "$ref": "#/inputs/GetAppSettings"
@@ -860,6 +868,14 @@
         "$ref": "#/outputs/HostVersion"
       }
     },
+    "app_in_use": {
+      "args": {
+        "$ref": "#/inputs/AppInUse"
+      },
+      "reply": {
+        "$ref": "#/outputs/Ack"
+      }
+    },
     "append_attachment_stage": {
       "args": {
         "$ref": "#/inputs/AppendAttachmentStage"
@@ -1439,6 +1455,14 @@
         "$ref": "#/outputs/InterfaceQueued"
       }
     },
+    "lock_app": {
+      "args": {
+        "$ref": "#/inputs/LockApp"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
+      }
+    },
     "mark_channel_room_read": {
       "args": {
         "$ref": "#/inputs/MarkChannelRoomRead"
@@ -1551,6 +1575,14 @@
         "$ref": "#/outputs/BlackholesPurged"
       }
     },
+    "recover_app_lock": {
+      "args": {
+        "$ref": "#/inputs/RecoverAppLock"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
+      }
+    },
     "recover_propagation_host": {
       "args": {
         "$ref": "#/inputs/RecoverPropagationHost"
@@ -1581,6 +1613,14 @@
       },
       "reply": {
         "$ref": "#/outputs/Ack"
+      }
+    },
+    "remove_app_passcode": {
+      "args": {
+        "$ref": "#/inputs/RemoveAppPasscode"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
       }
     },
     "remove_backbone_connection": {
@@ -1964,6 +2004,22 @@
       },
       "reply": {
         "$ref": "#/outputs/Toggled"
+      }
+    },
+    "set_app_lock_minutes": {
+      "args": {
+        "$ref": "#/inputs/SetAppLockMinutes"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
+      }
+    },
+    "set_app_passcode": {
+      "args": {
+        "$ref": "#/inputs/SetAppPasscode"
+      },
+      "reply": {
+        "$ref": "#/outputs/AppLock"
       }
     },
     "set_appearance": {
@@ -2627,6 +2683,9 @@
     },
     "announces_cleared": {
       "$ref": "#/outputs/AnnouncesCleared"
+    },
+    "app_lock_changed": {
+      "$ref": "#/outputs/AppLockChanged"
     },
     "app_route": {
       "$ref": "#/outputs/AppRoute"
@@ -3296,6 +3355,9 @@
       "required": [
         "args"
       ],
+      "type": "object"
+    },
+    "AppInUse": {
       "type": "object"
     },
     "AppRouteArgs": {
@@ -4969,6 +5031,9 @@
     "GetAnnounces": {
       "type": "object"
     },
+    "GetAppLock": {
+      "type": "object"
+    },
     "GetAppSettings": {
       "type": "object"
     },
@@ -5654,6 +5719,9 @@
         }
       ]
     },
+    "LockApp": {
+      "type": "object"
+    },
     "MarkCallsSeen": {
       "properties": {
         "until": {
@@ -6273,6 +6341,27 @@
       ],
       "type": "object"
     },
+    "RecoverAppLock": {
+      "properties": {
+        "pin": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "secret": {
+          "$ref": "#/inputs/Secret"
+        }
+      },
+      "required": [
+        "secret"
+      ],
+      "type": "object"
+    },
     "RecoverPropagationHost": {
       "properties": {
         "args": {
@@ -6342,6 +6431,17 @@
       "type": "object"
     },
     "RejectCall": {
+      "type": "object"
+    },
+    "RemoveAppPasscode": {
+      "properties": {
+        "current": {
+          "$ref": "#/inputs/Secret"
+        }
+      },
+      "required": [
+        "current"
+      ],
       "type": "object"
     },
     "RemoveBackboneConnection": {
@@ -7629,6 +7729,40 @@
       },
       "required": [
         "enabled"
+      ],
+      "type": "object"
+    },
+    "SetAppLockMinutes": {
+      "properties": {
+        "minutes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SetAppPasscode": {
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "passcode": {
+          "$ref": "#/inputs/Secret"
+        }
+      },
+      "required": [
+        "passcode"
       ],
       "type": "object"
     },
@@ -10533,6 +10667,65 @@
       "required": [
         "recent_cleared",
         "peers_cleared"
+      ],
+      "type": "object"
+    },
+    "AppLock": {
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "ended": {
+          "type": "boolean"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "minutes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "misses": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passcode": {
+          "type": "boolean"
+        },
+        "wait_secs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "passcode",
+        "locked",
+        "minutes",
+        "misses",
+        "wait_secs",
+        "available",
+        "ended"
+      ],
+      "type": "object"
+    },
+    "AppLockChanged": {
+      "properties": {
+        "locked": {
+          "type": "boolean"
+        },
+        "passcode": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "passcode",
+        "locked"
       ],
       "type": "object"
     },
@@ -16861,12 +17054,28 @@
         "locked": {
           "type": "boolean"
         },
+        "misses": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "ok": {
           "type": "boolean"
         },
         "remaining": {
           "format": "uint8",
           "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wait_secs": {
+          "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
@@ -22124,12 +22333,28 @@
         "locked": {
           "type": "boolean"
         },
+        "misses": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "ok": {
           "type": "boolean"
         },
         "remaining": {
           "format": "uint8",
           "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wait_secs": {
+          "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",

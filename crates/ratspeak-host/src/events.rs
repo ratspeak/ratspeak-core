@@ -2,14 +2,17 @@
 //! live subscribers only, the rest are numbered into the replay ring so a
 //! reconnecting client catches up from its cursor instead of reloading.
 
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use ratspeak_api::Event;
 use ratspeak_api::events::{
-    ActivityBatchV1, ActivityStatusV1, AnnounceStamp, AppRoute, Attention, AudioClose, AudioOpen,
-    BlePeerStatusUpdate, BridgeChanged, BridgePairRequest, CallLogChanged, ChannelsUnread,
-    ClientAlertsChanged, HandoverProgress, HubInterfacesUpdate, IdentityError, MobileHardwareState,
-    NetworkReach, NetworkStatus, PathIndexDelta, StatsUpdate, SystemStatus, UnreadTotal,
+    ActivityBatchV1, ActivityStatusV1, AnnounceStamp, AppLockChanged, AppRoute, AppSettingsUpdated,
+    Attention, AudioClose, AudioOpen, BlePeerStatusUpdate, BridgeChanged, BridgePairRequest,
+    CallLogChanged, ChannelsUnread, ClientAlertsChanged, HandoverProgress, HardwareLocked,
+    HubInterfacesUpdate, IdentityError, IdentitySwitching, MobileHardwareState, NetworkReach,
+    NetworkStatus, NotificationPreviewUpdated, PathIndexDelta, StatsUpdate, SystemStatus,
+    UnreadTotal, VoiceCallUpdate, VoiceIncomingCall,
 };
 use ratspeak_common::{EmitError, Emitter};
 use ratspeak_ipc::{ClientKind, Cursor, EventClass, EventEnvelope, ReplayRing, ResyncReason};
@@ -71,6 +74,50 @@ pub fn alerts_need(event: &str) -> bool {
         ratspeak_api::events::HardwareLocked::NAME,
     ]
     .contains(&event)
+}
+
+/// What a client of a locked app still hears: what draws the lock and the
+/// network around it, calls, and what alerts act on.
+const WHILE_LOCKED: &[&str] = &[
+    AppLockChanged::NAME,
+    AppRoute::NAME,
+    AudioOpen::NAME,
+    AudioClose::NAME,
+    CLIENTS_EVENT,
+    MESSENGER_VISIBLE_EVENT,
+    HardwareLocked::NAME,
+    IdentitySwitching::NAME,
+    NotificationPreviewUpdated::NAME,
+    AppSettingsUpdated::NAME,
+    NetworkReach::NAME,
+    VoiceCallUpdate::NAME,
+    VoiceIncomingCall::NAME,
+];
+
+/// `event` as a client may hear it now: whole, `None` while the app is
+/// locked, or an attention that names nobody and quotes nothing.
+pub fn while_locked<'a>(
+    state: &AppState,
+    event: &'a EventEnvelope,
+) -> Option<Cow<'a, EventEnvelope>> {
+    if !state.app_lock_due() || WHILE_LOCKED.contains(&event.name.as_str()) {
+        return Some(Cow::Borrowed(event));
+    }
+    if event.name != Attention::NAME {
+        return None;
+    }
+    let mut event = event.clone();
+    if event.payload["kind"] != "call"
+        && let Some(payload) = event.payload.as_object_mut()
+    {
+        for field in ["name", "nickname", "text"] {
+            if let Some(value) = payload.get_mut(field) {
+                *value = "".into();
+            }
+        }
+        payload.remove("conversation");
+    }
+    Some(Cow::Owned(event))
 }
 
 /// Whether `client` receives `event` at all.

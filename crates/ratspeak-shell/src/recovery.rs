@@ -80,6 +80,25 @@ pub async fn start_over(data_root: &Path) -> Result<(), ShellError> {
         .map_err(|_| refused("failed"))?
 }
 
+/// Open the profile at `data_root` with its passcode in this process,
+/// blocking, for the host that starts next. No host may serve it.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn unlock_here(data_root: &Path, passcode: &Secret) -> Result<(), ShellError> {
+    ratspeak_vault::recovery::unlock(data_root, passcode.expose())
+        .map_err(|error| ShellError::new(error.reason(), error.words()))?;
+    let _ = ratspeak_ipc_client::owner::remove_failure(data_root);
+    Ok(())
+}
+
+/// [`unlock_here`], off the async threads.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub async fn unlock(data_root: &Path, passcode: Secret) -> Result<(), ShellError> {
+    let root = data_root.to_owned();
+    tauri::async_runtime::spawn_blocking(move || unlock_here(&root, &passcode))
+        .await
+        .map_err(|_| refused("failed"))?
+}
+
 /// Whether the profile at `data_root`, whose key was missing, opens by now:
 /// iCloud Keychain can bring it minutes after a new iPhone's first launch.
 #[cfg(target_os = "ios")]
@@ -109,6 +128,20 @@ pub async fn recover(
     ask(binary, data_root, request).await
 }
 
+/// Open the profile at `data_root` with its passcode, with `binary`, for the
+/// host that starts next.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub async fn unlock(binary: &Path, data_root: &Path, passcode: Secret) -> Result<(), ShellError> {
+    #[derive(serde::Serialize)]
+    struct Request {
+        passcode: Secret,
+    }
+    let request = serde_json::to_string(&Request { passcode })
+        .map(Secret::new)
+        .map_err(|_| refused("failed"))?;
+    ask(binary, data_root, request).await
+}
+
 /// Delete the profile at `data_root`, which nothing here opens, with `binary`.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn start_over(binary: &Path, data_root: &Path) -> Result<(), ShellError> {
@@ -126,6 +159,8 @@ async fn ask(binary: &Path, data_root: &Path, request: Secret) -> Result<(), She
         ok: bool,
         #[serde(default)]
         reason: Option<String>,
+        #[serde(default)]
+        message: Option<String>,
     }
     let failed = |_| refused("failed");
     let mut command = tokio::process::Command::new(binary);
@@ -152,6 +187,11 @@ async fn ask(binary: &Path, data_root: &Path, request: Secret) -> Result<(), She
     let output = child.wait_with_output().await.map_err(failed)?;
     match serde_json::from_slice(&output.stdout) {
         Ok(Answer { ok: true, .. }) => Ok(()),
+        Ok(Answer {
+            reason: Some(reason),
+            message: Some(message),
+            ..
+        }) => Err(ShellError::new(reason, message)),
         Ok(Answer { reason, .. }) => Err(refused(reason.as_deref().unwrap_or_default())),
         Err(_) => Err(refused("failed")),
     }

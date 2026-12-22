@@ -152,6 +152,7 @@ pub async fn init_core_as(
             ..limits.runtime_limits()
         },
     ));
+    load_lock(&app_state).await;
     app_state.set_startup_stage("checking");
     app_state
         .bridge
@@ -214,8 +215,16 @@ async fn offline_state(
     if !active.is_empty() && offline::identity_protected(data_dir, &active) {
         state.set_hw_locked(Some(active));
     }
+    load_lock(&state).await;
     state.set_startup_stage("offline");
     state
+}
+
+/// The app's lock, before anything is served.
+async fn load_lock(state: &Arc<AppState>) {
+    let loading = Arc::clone(state);
+    let _ = tokio::task::spawn_blocking(move || loading.load_app_lock()).await;
+    state.watch_app_lock();
 }
 
 /// A run whose LXMF manager a panic poisoned restarts as

@@ -34,6 +34,7 @@ pub fn uptime() -> Duration {
 }
 
 /// What names this boot; `None` where the system does not say.
+#[cfg(feature = "keystore")]
 pub fn id() -> Option<Vec<u8>> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
@@ -83,7 +84,7 @@ pub fn id() -> Option<Vec<u8>> {
 
 /// Windows has no name for a boot: a random one, in a registry key that
 /// Windows itself drops when the person signs out or the computer restarts.
-#[cfg(windows)]
+#[cfg(all(windows, feature = "keystore"))]
 mod windows {
     use std::ffi::c_void;
 
@@ -178,7 +179,7 @@ mod windows {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "keystore"))]
 mod tests {
     #[test]
     fn a_boot_has_one_id_and_a_running_clock() {

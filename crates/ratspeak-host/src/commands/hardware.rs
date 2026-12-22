@@ -515,6 +515,8 @@ pub async fn hw_activate_and_unlock(
             remaining: parse_remaining(&msg),
             error: msg,
             locked,
+            misses: None,
+            wait_secs: None,
         }),
     })
 }

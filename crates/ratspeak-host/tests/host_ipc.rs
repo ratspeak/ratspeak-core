@@ -2712,7 +2712,7 @@ async fn keys_and_phrases_need_the_passcode_or_a_confirmation() {
     ] {
         let refused = network.call(command, args).await.unwrap_err();
         assert_eq!(refused.code, codes::UNAUTHORIZED, "{command}");
-        assert_eq!(refused.message, "Incorrect PIN", "{command}");
+        assert_eq!(refused.message, "Wrong passcode.", "{command}");
     }
     // A path is not an identity hash, even one that leads to a vault.
     let path = network
@@ -2724,8 +2724,8 @@ async fn keys_and_phrases_need_the_passcode_or_a_confirmation() {
         .unwrap_err();
     assert_eq!(path.code, codes::BAD_REQUEST, "{}", path.message);
 
-    // A hardware key never leaves its token, but the access file still needs
-    // a confirmation.
+    // A hardware key never leaves its token, but the access file still takes
+    // the passcode.
     std::fs::write(
         host.state
             .config
@@ -2741,7 +2741,7 @@ async fn keys_and_phrases_need_the_passcode_or_a_confirmation() {
         .await
         .unwrap_err();
     assert!(
-        unconfirmed.message.contains("Confirm"),
+        unconfirmed.message.contains("passcode"),
         "{}",
         unconfirmed.message
     );
@@ -2871,11 +2871,9 @@ async fn notification_previews_are_a_kept_setting() {
     host.stop().await;
 }
 
-/// A locked identity's data waits for its unlock. With a timeout set, an
-/// unlocked passcode identity locks again and drops its key, so even a restart
-/// needs the PIN.
+/// A locked app's data waits for its passcode, also after its host restarts.
 #[tokio::test]
-async fn a_locked_identity_waits_for_its_pin_and_locks_again() {
+async fn a_locked_app_waits_for_its_passcode_and_locks_again() {
     let _runtime = RUNTIME.lock().await;
     let (host, root) = start().await;
     let (network, mut events) = client(&host, ClientKind::NetworkApp).await;
@@ -2898,6 +2896,7 @@ async fn a_locked_identity_waits_for_its_pin_and_locks_again() {
         json!({ "args": { "hash": hash, "passcode": "correct horse" } }),
     )
     .await;
+    json(&network, "lock_app", json!({})).await;
     drop((network, events));
     host.stop().await;
 
@@ -2918,15 +2917,7 @@ async fn a_locked_identity_waits_for_its_pin_and_locks_again() {
         assert_eq!(refused.code, codes::LOCKED, "{scoped}: {}", refused.message);
     }
     json(&network, "api_app_settings", json!({})).await;
-    json(&network, "api_list_identities", json!({})).await;
 
-    // Seconds, where the setting's own floor is a minute.
-    ratspeak_host::db::spawn_db(host.state.db.clone(), |pool| {
-        ratspeak_host::db::try_set_setting(&pool, "hardware_session_timeout", "3")
-    })
-    .await
-    .unwrap()
-    .unwrap();
     let unlocked = json(
         &network,
         "unlock_identity",
@@ -2936,103 +2927,13 @@ async fn a_locked_identity_waits_for_its_pin_and_locks_again() {
     assert_eq!(unlocked["ok"], true, "{unlocked}");
     json(&network, "api_lxmf_conversations", json!({})).await;
 
-    let locked = event_where(&mut events, "hardware_locked", |e| e["reason"] == "timeout").await;
-    assert_eq!(locked["kind"], "passcode");
+    json(&network, "lock_app", json!({})).await;
+    event_where(&mut events, "app_lock_changed", |e| e["locked"] == true).await;
     let refused = network
         .call("api_lxmf_conversations", json!({}))
         .await
         .unwrap_err();
     assert_eq!(refused.code, codes::LOCKED);
-    // The key went with the lock.
-    json(&network, "api_setup_restart", json!({})).await;
-    event_where(&mut events, "hardware_locked", |e| {
-        e["reason"] == "secret_required"
-    })
-    .await;
-    host.stop().await;
-}
-
-/// A passcode identity unlocked once asks for its passcode again after a
-/// switch away and back; a restart of the same identity keeps the unlock.
-#[tokio::test]
-async fn switching_back_to_an_unlocked_passcode_identity_asks_for_its_passcode() {
-    let _runtime = RUNTIME.lock().await;
-    let (host, root) = start().await;
-    let (network, mut events) = client(&host, ClientKind::NetworkApp).await;
-    subscribed(&network).await;
-    json(
-        &network,
-        "api_setup_complete",
-        json!({ "args": { "display_name": "Ash" } }),
-    )
-    .await;
-    json(&network, "api_setup_restart", json!({})).await;
-    event_where(&mut events, "system_status", |s| s["status"] == "ready").await;
-    let a = json(&network, "host_info", json!({})).await["identity"]["active"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let b = create_identity(&network, json!({ "args": { "nickname": "Elm" } })).await["hash"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let broken =
-        create_identity(&network, json!({ "args": { "nickname": "Broken" } })).await["hash"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-    std::fs::write(
-        root.path()
-            .join(".ratspeak/identities")
-            .join(&broken)
-            .join("identity"),
-        b"not a key",
-    )
-    .unwrap();
-    json(
-        &network,
-        "set_identity_passcode",
-        json!({ "args": { "hash": a, "passcode": "correct horse" } }),
-    )
-    .await;
-    json(&network, "api_setup_restart", json!({})).await;
-    event_where(&mut events, "hardware_locked", |e| {
-        e["reason"] == "secret_required"
-    })
-    .await;
-    let unlocked = json(
-        &network,
-        "unlock_identity",
-        json!({ "secret": "correct horse" }),
-    )
-    .await;
-    assert_eq!(unlocked["ok"], true, "{unlocked}");
-
-    json(&network, "api_setup_restart", json!({})).await;
-    event_where(&mut events, "system_status", |s| s["status"] == "ready").await;
-    assert_eq!(
-        json(&network, "host_info", json!({})).await["identity"]["locked"],
-        false,
-        "a restart asked for the passcode"
-    );
-
-    // A failed switch brings A back as it was: still unlocked.
-    assert!(
-        network
-            .call("switch_identity", json!({ "hash": broken }))
-            .await
-            .is_err()
-    );
-    let info = json(&network, "host_info", json!({})).await;
-    assert_eq!(info["identity"]["active"], a.as_str());
-    assert_eq!(
-        info["identity"]["locked"], false,
-        "a failed switch dropped A's unlock"
-    );
-
-    json(&network, "switch_identity", json!({ "hash": b })).await;
-    let back = json(&network, "switch_identity", json!({ "hash": a })).await;
-    assert_eq!(back["locked"], true, "A opened without its passcode");
     host.stop().await;
 }
 

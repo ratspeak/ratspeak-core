@@ -2510,7 +2510,7 @@ async fn notification_settings(state: &AppState) -> NotificationSettings {
     NotificationSettings {
         enabled: state.native_notifications_enabled(),
         ios_stubbed: false,
-        preview: state.notification_preview(),
+        preview: state.alert_preview(),
         hide_callers: hide_callers.as_deref() == Some("1"),
         core_alerts: core_alerts.map(|allowed| allowed == "1"),
     }

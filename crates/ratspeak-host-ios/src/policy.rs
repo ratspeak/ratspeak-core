@@ -42,6 +42,7 @@ pub(crate) enum Failure {
     LegacyProfile = 8,
     KeyLost = 9,
     KeystoreUnavailable = 10,
+    PasscodeNeeded = 11,
 }
 
 impl Failure {
@@ -57,6 +58,7 @@ impl Failure {
             Self::LegacyProfile => c"legacy_profile",
             Self::KeyLost => c"key_lost",
             Self::KeystoreUnavailable => c"keystore_unavailable",
+            Self::PasscodeNeeded => c"passcode_needed",
         }
     }
 
@@ -73,6 +75,7 @@ impl Failure {
             8 => Self::LegacyProfile,
             9 => Self::KeyLost,
             10 => Self::KeystoreUnavailable,
+            11 => Self::PasscodeNeeded,
             _ => return None,
         })
     }
@@ -233,16 +236,18 @@ mod tests {
             Failure::LegacyProfile,
             Failure::KeyLost,
             Failure::KeystoreUnavailable,
+            Failure::PasscodeNeeded,
         ] {
             assert_eq!(Failure::from_code(failure as u8), Some(failure));
         }
         assert_eq!(Failure::from_code(0), None);
-        assert_eq!(Failure::from_code(11), None);
+        assert_eq!(Failure::from_code(12), None);
         assert_eq!(Failure::NoSpace.name(), c"no_space");
         assert_eq!(Failure::AdoptionFailed.name(), c"adoption_failed");
         assert_eq!(Failure::LegacyProfile.name(), c"legacy_profile");
         assert_eq!(Failure::KeyLost.name(), c"key_lost");
         assert_eq!(Failure::KeystoreUnavailable.name(), c"keystore_unavailable");
+        assert_eq!(Failure::PasscodeNeeded.name(), c"passcode_needed");
         assert_eq!(Failure::ProfileBusy.name(), c"profile_busy");
         assert_eq!(Failure::NewerSchema.name(), c"newer_schema");
     }

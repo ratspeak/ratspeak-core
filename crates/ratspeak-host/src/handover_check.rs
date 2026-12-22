@@ -74,14 +74,16 @@ pub fn summarize(root: &Path, integrity: bool) -> Result<Summary, CheckError> {
         return match crate::host::key_failure(&error) {
             None => Err(damaged),
             Some(KeyFailure::KeystoreUnavailable) => Err(CheckError::KeystoreUnavailable),
-            Some(KeyFailure::Lost) => match profile_key::name(&app_dir) {
-                Ok(Some(name)) => Ok(Summary {
-                    keys,
-                    locked: Some(name),
-                    ..Summary::default()
-                }),
-                _ => Err(damaged),
-            },
+            Some(KeyFailure::Lost | KeyFailure::PasscodeNeeded) => {
+                match profile_key::name(&app_dir) {
+                    Ok(Some(name)) => Ok(Summary {
+                        keys,
+                        locked: Some(name),
+                        ..Summary::default()
+                    }),
+                    _ => Err(damaged),
+                }
+            }
         };
     }
     let path = root.join(".ratspeak").join("ratspeak.db");

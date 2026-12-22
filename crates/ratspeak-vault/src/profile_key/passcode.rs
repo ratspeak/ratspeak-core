@@ -6,29 +6,14 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use super::*;
-use crate::{VaultError, VaultParams, stretch::Stretch};
+pub use crate::misses::wait_after;
+use crate::{VaultError, VaultParams, misses::Misses, stretch::Stretch};
 
 const PASSCODE: &str = "passcode";
 const SALT_LEN: usize = 16;
 /// How many wrong passcodes were typed, in `.ratspeak/` and in the keystore.
 const MISSES_FILE: &str = "passcode.misses";
 pub const MIN_PASSCODE_CHARS: usize = 6;
-
-const MINUTE: u64 = 60;
-const HOUR: u64 = 60 * MINUTE;
-const DAY: u64 = 24 * HOUR;
-
-/// How long the miss that made `count` waits.
-pub fn wait_after(count: u32) -> Duration {
-    Duration::from_secs(match count {
-        0..=2 => 0,
-        3 => 10 * MINUTE,
-        4 => HOUR,
-        5 => DAY,
-        6 => 7 * DAY,
-        _ => 30 * DAY,
-    })
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PasscodeError {
@@ -49,6 +34,76 @@ pub enum PasscodeError {
     Unchecked(VaultError),
     #[error("{0}")]
     Key(#[from] ProfileKeyError),
+}
+
+impl PasscodeError {
+    /// Its name, in an app's error and `ratspeakd`'s answer.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::Wrong { .. } => "wrong_passcode",
+            Self::Wait { .. } => "passcode_wait",
+            Self::TooShort => "passcode_too_short",
+            Self::TooCommon => "passcode_too_common",
+            Self::NoPasscode => "no_passcode",
+            Self::Key(ProfileKeyError::KeystoreUnavailable(_)) => "keystore_unavailable",
+            Self::Unchecked(VaultError::Busy) => "busy",
+            Self::Unchecked(_) | Self::Key(_) => "passcode_unchecked",
+        }
+    }
+
+    /// What an app says of it.
+    pub fn words(&self) -> String {
+        match self {
+            Self::Wrong { misses, wait } => wrong_words("passcode", *misses, *wait),
+            Self::Wait { wait, .. } => wait_refusal("passcode", *wait),
+            Self::TooShort => format!("Use at least {MIN_PASSCODE_CHARS} characters."),
+            Self::TooCommon => "That passcode is too easy to guess.".into(),
+            Self::NoPasscode => "There is no passcode.".into(),
+            Self::Key(ProfileKeyError::KeystoreUnavailable(_)) => {
+                "This device's keystore didn't answer. Try again.".into()
+            }
+            Self::Unchecked(error) => error.to_string(),
+            Self::Key(error) => {
+                tracing::warn!(kind = error.kind(), "the passcode could not be used");
+                "The passcode couldn't be checked. Try again.".into()
+            }
+        }
+    }
+}
+
+fn counted(number: u64, unit: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{number} {unit}{plural}")
+}
+
+/// A wait as someone would say it, never shorter than it is.
+pub fn wait_words(wait: Duration) -> String {
+    let minutes = wait.as_secs().div_ceil(60);
+    match minutes {
+        0..=59 => counted(minutes, "minute"),
+        60..=1439 => counted(minutes.div_ceil(60), "hour"),
+        _ => counted(minutes.div_ceil(1440), "day"),
+    }
+}
+
+/// What a wrong `what` (passcode or PIN) says.
+pub fn wrong_words(what: &str, misses: u32, wait: Duration) -> String {
+    if !wait.is_zero() {
+        return format!("Wrong {what}. Try again in {}.", wait_words(wait));
+    }
+    let next = wait_after(misses + 1);
+    if next.is_zero() {
+        format!("Wrong {what}.")
+    } else {
+        format!(
+            "Wrong {what}. One more wrong try means a wait of {}.",
+            wait_words(next)
+        )
+    }
+}
+
+pub fn wait_refusal(what: &str, wait: Duration) -> String {
+    format!("Too many wrong {what}s. Try again in {}.", wait_words(wait))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -118,7 +173,9 @@ fn both(secret: &[u8], stretched: &[u8]) -> Zeroizing<Vec<u8>> {
 /// Refused when choosing one, never when typing one: an old PIN may be any.
 pub fn acceptable(passcode: &str) -> Result<(), PasscodeError> {
     crate::validate_passcode(passcode).map_err(PasscodeError::Unchecked)?;
-    let chars: Vec<char> = passcode.chars().collect();
+    // Sized up front: a grown list would leave a copy behind.
+    let mut chars = Zeroizing::new(Vec::with_capacity(passcode.len()));
+    chars.extend(passcode.chars());
     if chars.len() < MIN_PASSCODE_CHARS {
         return Err(PasscodeError::TooShort);
     }
@@ -137,7 +194,10 @@ pub fn acceptable(passcode: &str) -> Result<(), PasscodeError> {
     if step(0) || step(1) || step(-1) || (repeated && half <= 4) {
         return Err(PasscodeError::TooCommon);
     }
-    if COMMON.contains(&passcode.to_lowercase().as_str()) {
+    if COMMON
+        .iter()
+        .any(|common| common.eq_ignore_ascii_case(passcode))
+    {
         return Err(PasscodeError::TooCommon);
     }
     Ok(())
@@ -286,10 +346,10 @@ pub fn waiting(
     let file = load_existing(app_dir)?;
     let way = file.passcode.as_ref().ok_or(PasscodeError::NoPasscode)?;
     let keystore = store_named(keystores, &way.store)?;
-    let misses = Misses::load(app_dir, &file, keystore)?;
+    let misses = load_misses(app_dir, &file, keystore)?;
     let now = misses.at(up);
     if now != misses && misses.left() > Duration::ZERO {
-        now.save(app_dir, &file, keystore)?;
+        save_misses(now, app_dir, &file, keystore)?;
     }
     Ok((now.count, now.left()))
 }
@@ -307,9 +367,9 @@ pub fn open(
     let file = load_existing(app_dir)?;
     let way = file.passcode.as_ref().ok_or(PasscodeError::NoPasscode)?;
     let keystore = store_named(keystores, &way.store)?;
-    let before = Misses::load(app_dir, &file, keystore)?.at(up);
+    let before = load_misses(app_dir, &file, keystore)?.at(up);
     if before.left() > Duration::ZERO {
-        before.save(app_dir, &file, keystore)?;
+        save_misses(before, app_dir, &file, keystore)?;
         return Err(PasscodeError::Wait {
             misses: before.count,
             wait: before.left(),
@@ -324,7 +384,7 @@ pub fn open(
     }
     let ready = stretch(passcode, &way.salt, way.params())?;
     let missed = before.missed(up);
-    missed.save(app_dir, &file, keystore)?;
+    save_misses(missed, app_dir, &file, keystore)?;
     let opened = ready.run().and_then(|stretched| {
         let key = unwrap(
             &way.sealed,
@@ -344,7 +404,7 @@ pub fn open(
             });
         }
         Err(error) => {
-            before.save(app_dir, &file, keystore)?;
+            save_misses(before, app_dir, &file, keystore)?;
             return Err(error);
         }
     };
@@ -408,85 +468,45 @@ fn find_secret(
     Ok((copy, Found::Synced))
 }
 
-/// Wrong passcodes since the last right one, and how much of their wait has
-/// passed.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Misses {
-    count: u32,
-    waited: u64,
-    /// The device's uptime when `waited` was right.
-    up: u64,
+/// The stricter of the two records: a restored file does not undo a miss.
+fn load_misses(
+    app_dir: &Path,
+    file: &KeyFile,
+    keystore: &dyn Keystore,
+) -> Result<Misses, ProfileKeyError> {
+    let beside = Misses::read(&app_dir.join(MISSES_FILE))?;
+    let kept = if keystore.keeps_counts() {
+        match keystore.read(&misses_name(&file.profile)) {
+            Ok(kept) => Misses::from_bytes(&kept),
+            Err(KeystoreError::Missing) => None,
+            Err(KeystoreError::Unavailable(why)) => {
+                return Err(ProfileKeyError::KeystoreUnavailable(why));
+            }
+        }
+    } else {
+        None
+    };
+    Ok(beside
+        .into_iter()
+        .chain(kept)
+        .max_by_key(|misses| (misses.count, std::cmp::Reverse(misses.waited)))
+        .unwrap_or_default())
 }
 
-impl Misses {
-    fn left(&self) -> Duration {
-        wait_after(self.count).saturating_sub(Duration::from_secs(self.waited))
+fn save_misses(
+    misses: Misses,
+    app_dir: &Path,
+    file: &KeyFile,
+    keystore: &dyn Keystore,
+) -> Result<(), ProfileKeyError> {
+    let bytes = misses.to_bytes();
+    durable_write(&app_dir.join(MISSES_FILE), &bytes).map_err(io::Error::other)?;
+    if keystore.keeps_counts() {
+        keystore
+            .write(&misses_name(&file.profile), &bytes)
+            .map_err(|error| ProfileKeyError::KeystoreUnavailable(error.to_string()))?;
     }
-
-    /// Time is only ever credited from the device's uptime, never its clock.
-    /// An uptime that went back is a restart: what it says now has passed
-    /// since then, so no restart shortens a wait.
-    fn at(&self, up: Duration) -> Self {
-        let up = up.as_secs();
-        let passed = up.checked_sub(self.up).unwrap_or(up);
-        Self {
-            count: self.count,
-            waited: self.waited.saturating_add(passed),
-            up,
-        }
-    }
-
-    fn missed(&self, up: Duration) -> Self {
-        Self {
-            count: self.count.saturating_add(1),
-            waited: 0,
-            up: up.as_secs(),
-        }
-    }
-
-    /// The stricter of the two records: a restored file does not undo a miss.
-    fn load(
-        app_dir: &Path,
-        file: &KeyFile,
-        keystore: &dyn Keystore,
-    ) -> Result<Self, ProfileKeyError> {
-        let read = |bytes: &[u8]| serde_json::from_slice::<Self>(bytes).ok();
-        let beside = read_file_bounded(&app_dir.join(MISSES_FILE), 1024)?;
-        let kept = if keystore.keeps_counts() {
-            match keystore.read(&misses_name(&file.profile)) {
-                Ok(kept) => read(&kept),
-                Err(KeystoreError::Missing) => None,
-                Err(KeystoreError::Unavailable(why)) => {
-                    return Err(ProfileKeyError::KeystoreUnavailable(why));
-                }
-            }
-        } else {
-            None
-        };
-        Ok(beside
-            .as_deref()
-            .and_then(read)
-            .into_iter()
-            .chain(kept)
-            .max_by_key(|misses| (misses.count, std::cmp::Reverse(misses.waited)))
-            .unwrap_or_default())
-    }
-
-    fn save(
-        &self,
-        app_dir: &Path,
-        file: &KeyFile,
-        keystore: &dyn Keystore,
-    ) -> Result<(), ProfileKeyError> {
-        let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
-        durable_write(&app_dir.join(MISSES_FILE), &bytes).map_err(io::Error::other)?;
-        if keystore.keeps_counts() {
-            keystore
-                .write(&misses_name(&file.profile), &bytes)
-                .map_err(|error| ProfileKeyError::KeystoreUnavailable(error.to_string()))?;
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 fn misses_name(profile: &str) -> String {
@@ -550,6 +570,27 @@ mod tests {
     use super::super::tests::{Cloud, Memory, backed_up, profile};
     use super::*;
 
+    #[test]
+    fn a_wrong_passcode_says_what_comes_next() {
+        let words = |misses| wrong_words("passcode", misses, wait_after(misses));
+        assert_eq!(words(1), "Wrong passcode.");
+        assert_eq!(
+            words(2),
+            "Wrong passcode. One more wrong try means a wait of 10 minutes."
+        );
+        assert_eq!(words(3), "Wrong passcode. Try again in 10 minutes.");
+        assert_eq!(words(4), "Wrong passcode. Try again in 1 hour.");
+        assert_eq!(words(5), "Wrong passcode. Try again in 1 day.");
+        assert_eq!(words(7), "Wrong passcode. Try again in 30 days.");
+        assert_eq!(
+            wait_refusal("PIN", Duration::from_secs(61)),
+            "Too many wrong PINs. Try again in 2 minutes."
+        );
+    }
+
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
     const RIGHT: &str = "tidal-88";
     const HOURS: fn(u64) -> Duration = |hours| Duration::from_secs(hours * HOUR);
 

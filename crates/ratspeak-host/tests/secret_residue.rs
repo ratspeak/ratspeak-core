@@ -415,6 +415,7 @@ async fn secrets_leave_no_copies_behind() {
 
     // Unlocking after a restart.
     step("unlock");
+    call(&network, "lock_app", json!({})).await;
     drop((network, events));
     host.stop().await;
     let host = Host::start(root.path().to_path_buf(), "test")

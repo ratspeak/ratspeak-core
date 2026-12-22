@@ -16,6 +16,7 @@ use ratspeak_host::host::{
 use ratspeak_host::main_thread::run_beside_main_loop;
 use ratspeak_host::recovery::RecoverError;
 use ratspeak_host::vault;
+use ratspeak_host::vault::profile_key::passcode::PasscodeError;
 use zeroize::Zeroizing;
 
 /// Distinct status so a launcher can tell "already running" from a failure.
@@ -47,6 +48,8 @@ const EXIT_OFFLINE_REFUSED: u8 = 9;
 /// An encrypted profile this device has no key for, as after a restored
 /// backup: only `--recover` opens it.
 const EXIT_KEY_LOST: u8 = 10;
+/// Its passcode was not typed since the device started: `--recover` takes it.
+const EXIT_PASSCODE_NEEDED: u8 = 11;
 
 /// How long the offline host waits for a messenger before it exits.
 const OFFLINE_IDLE: Duration = Duration::from_secs(30);
@@ -220,7 +223,7 @@ enum Cli {
     Version,
     Usage,
     Probe(ratspeak_host::offline::Probe),
-    Recovered(Result<(), RecoverError>),
+    Recovered(Result<(), Refused>),
     /// No app could reach a host on this profile; logs are often off.
     NoEndpoint,
 }
@@ -236,7 +239,7 @@ fn print_cli(answer: Cli) -> ExitCode {
         }
         Cli::Usage => {
             eprintln!(
-                "usage: ratspeakd [--data-dir PATH] [--wait SECS] [--supervised] [--adopt] [--core-agreement] [--version]\n       ratspeakd --offline [--probe] [--data-dir PATH]\n       ratspeakd --recover [--data-dir PATH] < {{\"secret\": ..., \"pin\": ...}} | {{\"start_over\": true}}"
+                "usage: ratspeakd [--data-dir PATH] [--wait SECS] [--supervised] [--adopt] [--core-agreement] [--version]\n       ratspeakd --offline [--probe] [--data-dir PATH]\n       ratspeakd --recover [--data-dir PATH] < {{\"secret\": ..., \"pin\": ...}} | {{\"passcode\": ...}} | {{\"start_over\": true}}"
             );
             ExitCode::from(2)
         }
@@ -245,11 +248,16 @@ fn print_cli(answer: Cli) -> ExitCode {
             ExitCode::SUCCESS
         }
         Cli::Recovered(result) => {
-            let reason = result.err().map(RecoverError::reason);
-            println!(
-                "{}",
-                serde_json::json!({ "ok": reason.is_none(), "reason": reason })
-            );
+            let answer = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(Refused::Recover(error)) => {
+                    serde_json::json!({ "ok": false, "reason": error.reason() })
+                }
+                Err(Refused::Passcode(error)) => serde_json::json!({
+                    "ok": false, "reason": error.reason(), "message": error.words(),
+                }),
+            };
+            println!("{answer}");
             ExitCode::SUCCESS
         }
         Cli::NoEndpoint => {
@@ -261,17 +269,37 @@ fn print_cli(answer: Cli) -> ExitCode {
     }
 }
 
+/// Why `--recover` did not open the profile.
+enum Refused {
+    Recover(RecoverError),
+    Passcode(PasscodeError),
+}
+
+impl From<RecoverError> for Refused {
+    fn from(error: RecoverError) -> Self {
+        Self::Recover(error)
+    }
+}
+
+impl From<PasscodeError> for Refused {
+    fn from(error: PasscodeError) -> Self {
+        Self::Passcode(error)
+    }
+}
+
 /// Open the profile with what a launcher writes to standard input, never an
 /// argument, which other programs could read; or, with no secret there, delete
 /// one nothing opens. This program does it, so the keystore item it makes is
 /// its own.
-fn recover_profile(data_root: &Path) -> Result<(), RecoverError> {
+fn recover_profile(data_root: &Path) -> Result<(), Refused> {
     #[derive(serde::Deserialize)]
     struct Request {
         #[serde(default)]
         secret: Option<Secret>,
         #[serde(default)]
         pin: Option<Secret>,
+        #[serde(default)]
+        passcode: Option<Secret>,
         #[serde(default)]
         start_over: bool,
     }
@@ -284,9 +312,14 @@ fn recover_profile(data_root: &Path) -> Result<(), RecoverError> {
         .read_to_end(&mut input)
         .map_err(|_| RecoverError::Failed)?;
     let request: Request = serde_json::from_slice(&input).map_err(|_| RecoverError::NotAKey)?;
+    if let Some(passcode) = request.passcode {
+        ratspeak_host::recovery::unlock(data_root, passcode.expose())?;
+        let _ = ratspeak_ipc::owner::remove_failure(data_root);
+        return Ok(());
+    }
     match request.secret {
         None if request.start_over => ratspeak_host::recovery::start_over(data_root)?,
-        None => return Err(RecoverError::NotAKey),
+        None => return Err(RecoverError::NotAKey.into()),
         Some(secret) => ratspeak_host::recovery::recover(
             data_root,
             secret.expose(),
@@ -390,6 +423,13 @@ async fn run(
                     "this device has no key for the profile; --recover opens it"
                 );
                 return refused(EXIT_KEY_LOST);
+            }
+            Err(error) if key_failure(&error) == Some(KeyFailure::PasscodeNeeded) => {
+                tracing::info!(
+                    reason = "passcode_needed",
+                    "the profile waits for its passcode; --recover takes it"
+                );
+                return refused(EXIT_PASSCODE_NEEDED);
             }
             Err(error) if is_schema_mismatch(&error) => {
                 tracing::info!(

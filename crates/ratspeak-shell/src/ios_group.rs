@@ -484,6 +484,7 @@ pub fn failed(failure: Option<&str>) -> Blocked {
         Some("no_space" | "adoption_failed") => Blocked::AdoptFailed,
         Some("legacy_profile") => Blocked::LegacyProfile,
         Some("key_lost") => Blocked::KeyLost,
+        Some("passcode_needed") => Blocked::PasscodeNeeded,
         Some("keystore_unavailable") => Blocked::KeystoreUnavailable,
         _ => Blocked::Failed,
     }

@@ -1063,6 +1063,8 @@ pub struct AppState {
     /// The protected identity's auto-lock, which a watcher of its own carries
     /// out. It outlives the identity's runtime and ends with its session.
     pub auto_lock: Mutex<Option<AutoLock>>,
+    /// The lock over the whole app.
+    pub(crate) app_lock: crate::app_lock::AppLock,
     /// Read-through cache for the active identity's row, stamped with
     /// `db::identity_generation()` so identity-table writes invalidate it.
     /// Keeps hot async paths off sync DB reads.
@@ -1455,6 +1457,7 @@ impl AppState {
             hw_last_error: Mutex::new(None),
             hw_lock_gen: AtomicU64::new(0),
             auto_lock: Mutex::new(None),
+            app_lock: Default::default(),
             active_identity_cache: Mutex::new(None),
         }
     }
@@ -1740,6 +1743,14 @@ impl AppState {
     pub fn set_native_notifications_enabled(&self, enabled: bool) {
         self.native_notifications_enabled
             .store(enabled, Ordering::Relaxed);
+    }
+
+    /// What alerts show now; a locked app's say only that something came.
+    pub fn alert_preview(&self) -> ratspeak_api::settings::NotificationPreview {
+        if self.app_lock_due() {
+            return ratspeak_api::settings::NotificationPreview::Neither;
+        }
+        self.notification_preview()
     }
 
     pub fn notification_preview(&self) -> ratspeak_api::settings::NotificationPreview {

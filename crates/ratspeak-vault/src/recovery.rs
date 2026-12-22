@@ -11,7 +11,9 @@ use rns_identity::identity::Identity;
 
 use crate::identity_text::{KeyBytes, key_from_phrase, parse_private_identity};
 use crate::opened::{self, KeystoreChoice};
+use crate::profile_key::passcode::PasscodeError;
 use crate::profile_key::{self, ProfileKeyError};
+use crate::{VaultError, VaultJob};
 
 /// `ratspeak_runtime::owner_lock`'s, which every host holds.
 const OWNER_LOCK_FILE: &str = ".ratspeak-host.lock";
@@ -104,6 +106,25 @@ pub fn recover(
     Ok(())
 }
 
+/// End the passcode of the profile in `app_dir`, which this process may have
+/// open, with `secret`, as [`recover`] takes it. A refusal changes nothing.
+pub fn end_passcode(app_dir: &Path, secret: &str, pin: Option<&str>) -> Result<(), RecoverError> {
+    let private_key = private_key_in(secret, pin)?;
+    let hash = Identity::from_private_key(&private_key)
+        .map_err(|_| RecoverError::NotAKey)?
+        .hash;
+    opened::recover_in_place(app_dir, &hex::encode(hash), &private_key)?;
+    Ok(())
+}
+
+/// Open the profile at `data_root` with the passcode someone typed, so the
+/// next host does. No host may be serving it.
+pub fn unlock(data_root: &Path, typed: &str) -> Result<(), PasscodeError> {
+    let _owner = own(data_root).map_err(|_| PasscodeError::Unchecked(VaultError::Busy))?;
+    let _job = job();
+    opened::unlock(&data_root.join(".ratspeak"), typed).map(drop)
+}
+
 /// Whether the profile at `data_root` opens by now: iCloud Keychain can bring
 /// its key after the app. False while a host serves it.
 pub fn opens(data_root: &Path) -> bool {
@@ -184,17 +205,21 @@ fn own(data_root: &Path) -> Result<File, RecoverError> {
     }
 }
 
+/// One passcode check at a time: this waits for another to end.
+fn job() -> VaultJob {
+    loop {
+        match crate::try_acquire_job() {
+            Ok(job) => return job,
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
 fn private_key_in(secret: &str, pin: Option<&str>) -> Result<KeyBytes, RecoverError> {
     if let Some(key) = key_from_phrase(secret) {
         return Ok(key);
     }
-    // One passcode check at a time: this waits for another to end.
-    let job = loop {
-        match crate::try_acquire_job() {
-            Ok(job) => break job,
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    };
+    let job = job();
     let protected = secret.trim_start().starts_with('{');
     parse_private_identity(secret.as_bytes(), pin, &job)
         .map(|parsed| parsed.key_bytes)

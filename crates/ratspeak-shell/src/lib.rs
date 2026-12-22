@@ -96,6 +96,8 @@ pub enum Blocked {
     /// The profile is encrypted and this device has no key for it, as after a
     /// restored backup; a recovery phrase opens it.
     KeyLost,
+    /// The profile's passcode was not typed since the device started.
+    PasscodeNeeded,
     /// The device's keystore did not answer; trying again may work.
     KeystoreUnavailable,
     /// Android and iOS: the user stopped the network service (iOS: its
@@ -151,6 +153,7 @@ impl Blocked {
             Self::ProfileInUse => "profile_in_use",
             Self::NewerDatabase => "newer_database",
             Self::KeyLost => "key_lost",
+            Self::PasscodeNeeded => "passcode_needed",
             Self::KeystoreUnavailable => "keystore_unavailable",
             Self::Stopped => "stopped",
             Self::NotAdded => "not_added",
@@ -393,13 +396,14 @@ enum Seen {
 /// in a row, so a host between its lock and its record is not mistaken for one.
 #[cfg(any(not(target_os = "ios"), test))]
 fn lock_verdict(current: Option<Blocked>, seen: Seen, old_before: bool) -> Option<Option<Blocked>> {
-    const FROM_THE_PROFILE: [Blocked; 7] = [
+    const FROM_THE_PROFILE: [Blocked; 8] = [
         Blocked::ProfileInUse,
         Blocked::Adopting,
         Blocked::AdoptFailed,
         Blocked::LegacyProfile,
         Blocked::NewerDatabase,
         Blocked::KeyLost,
+        Blocked::PasscodeNeeded,
         Blocked::KeystoreUnavailable,
     ];
     // A computer's off marker is the profile's too; a phone's Stop is its service's.
@@ -434,6 +438,7 @@ fn seen(data_root: &Path) -> Seen {
                     "newer_schema" => Some(Blocked::NewerDatabase),
                     "legacy_profile" => Some(Blocked::LegacyProfile),
                     "key_lost" => Some(Blocked::KeyLost),
+                    "passcode_needed" => Some(Blocked::PasscodeNeeded),
                     "keystore_unavailable" => Some(Blocked::KeystoreUnavailable),
                     "no_space" | "adoption_failed" => Some(Blocked::AdoptFailed),
                     _ => None,
@@ -903,6 +908,7 @@ mod tests {
             Blocked::LegacyProfile,
             Blocked::Restored,
             Blocked::Superseded,
+            Blocked::PasscodeNeeded,
         ]
         .map(Blocked::name);
         assert_eq!(names[2..4], ["key_lost", "keystore_unavailable"]);

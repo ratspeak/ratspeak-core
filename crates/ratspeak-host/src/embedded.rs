@@ -55,6 +55,8 @@ pub enum Failure {
     LegacyProfile,
     /// An encrypted profile this device has no key for.
     KeyLost,
+    /// Its passcode was not typed since the device started.
+    PasscodeNeeded,
     /// The device's keystore did not answer; a later start may work.
     KeystoreUnavailable,
     /// A schema not exactly this build's, under `exact_schema`, left untouched.
@@ -150,6 +152,7 @@ fn failure(error: &HostError) -> Failure {
     if let Some(key) = key_failure(error) {
         return match key {
             KeyFailure::Lost => Failure::KeyLost,
+            KeyFailure::PasscodeNeeded => Failure::PasscodeNeeded,
             KeyFailure::KeystoreUnavailable => Failure::KeystoreUnavailable,
         };
     }

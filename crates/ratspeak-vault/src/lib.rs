@@ -4,9 +4,9 @@
 //! holds one process-wide job permit, including work detached by async cancellation.
 
 pub mod backup;
-#[cfg(feature = "keystore")]
 mod boot;
 pub mod identity_text;
+mod misses;
 #[cfg(feature = "keystore")]
 pub mod native;
 #[cfg(feature = "keystore")]
@@ -22,8 +22,10 @@ use argon2::Params;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use zeroize::Zeroizing;
 
+use misses::Misses;
 use stretch::Stretch;
 pub use stretch::on_low_memory;
 
@@ -45,8 +47,8 @@ pub const MAX_PASSCODE_BYTES: usize = 1024;
 pub const MAX_SEED_BYTES: usize = 4096;
 const PRIVATE_KEY_BYTES: usize = 64;
 pub const SEED_FILE: &str = "identity.seed";
-/// Wrong PINs, counted across restarts, before the identity is erased.
-pub const MAX_PIN_ATTEMPTS: u8 = 10;
+/// Wrong PINs for an identity of its own, before 2.1 folded those into the
+/// app's one passcode.
 const PIN_ATTEMPTS_FILE: &str = "pin-attempts";
 static JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[cfg(test)]
@@ -135,11 +137,11 @@ pub enum VaultError {
     #[error("incorrect passcode or corrupt vault")]
     Auth,
     /// A counted wrong PIN for an identity's own vault.
-    #[error("incorrect PIN; {tries_left} before the identity is erased")]
-    WrongPin { tries_left: u8 },
-    /// The last counted try failed, now or before a restart: erase the identity.
+    #[error("incorrect PIN")]
+    WrongPin { misses: u32, wait: Duration },
+    /// Not looked at: this much longer first.
     #[error("too many wrong PINs")]
-    PinAttemptsExhausted,
+    Wait { misses: u32, wait: Duration },
     #[error("vault io: {0}")]
     Io(String),
     #[error("vault publication may have committed; recovery copies were retained: {0}")]
@@ -206,6 +208,12 @@ pub struct PreparedUnprotection {
     id_dir: PathBuf,
     previous: Vec<u8>,
     unlocked: UnlockedVault,
+}
+impl PreparedUnprotection {
+    /// The private key its PIN opened.
+    pub fn key(&self) -> &[u8; 64] {
+        self.unlocked.key()
+    }
 }
 
 struct ValidatedVault {
@@ -432,16 +440,22 @@ impl VaultJob {
         passcode: &str,
     ) -> Result<UnlockedVault, VaultError> {
         let counter = id_dir.join(PIN_ATTEMPTS_FILE);
-        let used = read_pin_attempts(&counter)?;
-        if used >= MAX_PIN_ATTEMPTS {
-            return Err(VaultError::PinAttemptsExhausted);
+        let up = boot::uptime();
+        let before = read_misses(&counter)?.at(up);
+        if !before.left().is_zero() {
+            write_misses(&counter, before)?;
+            return Err(VaultError::Wait {
+                misses: before.count,
+                wait: before.left(),
+            });
         }
         let vault = ValidatedVault::new(&read_vault(&id_dir.join("identity.enc"))?)?;
         let memory = reserve(vault.params)?;
-        write_pin_attempts(&counter, used + 1)?;
+        let missed = before.missed(up);
+        write_misses(&counter, missed)?;
         match self.open(passcode, vault, memory) {
             Ok(unlocked) => {
-                if write_pin_attempts(&counter, 0).is_err() {
+                if write_misses(&counter, Misses::default()).is_err() {
                     tracing::warn!(
                         reason = "pin_count_not_cleared",
                         "could not clear the wrong-PIN count"
@@ -449,14 +463,12 @@ impl VaultJob {
                 }
                 Ok(unlocked)
             }
-            Err(VaultError::Auth) if used + 1 >= MAX_PIN_ATTEMPTS => {
-                Err(VaultError::PinAttemptsExhausted)
-            }
             Err(VaultError::Auth) => Err(VaultError::WrongPin {
-                tries_left: MAX_PIN_ATTEMPTS - used - 1,
+                misses: missed.count,
+                wait: missed.left(),
             }),
             Err(other) => {
-                write_pin_attempts(&counter, used)?;
+                write_misses(&counter, before)?;
                 Err(other)
             }
         }
@@ -862,19 +874,21 @@ fn write_seed_file(path: &Path, phrase: &str) -> Result<(), VaultError> {
     }
     Ok(())
 }
-/// Wrong PINs counted so far. A record that does not read as a count leaves
-/// one try, never a fresh ten.
-fn read_pin_attempts(path: &Path) -> Result<u8, VaultError> {
-    let Some(bytes) = read_file_bounded(path, 16).map_err(io_error)? else {
-        return Ok(0);
+/// Wrong PINs counted so far. A bare number is an earlier release's, which
+/// erased after ten: nobody updates into a wait, and nobody starts over.
+fn read_misses(path: &Path) -> Result<Misses, VaultError> {
+    let Some(bytes) = read_file_bounded(path, 1024).map_err(io_error)? else {
+        return Ok(Misses::default());
     };
-    Ok(std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| text.trim().parse::<u8>().ok())
-        .map_or(MAX_PIN_ATTEMPTS - 1, |used| used.min(MAX_PIN_ATTEMPTS)))
+    Ok(Misses::from_bytes(&bytes).unwrap_or_else(|| {
+        let earlier = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok());
+        Misses::of(earlier.unwrap_or(2).min(2))
+    }))
 }
-fn write_pin_attempts(path: &Path, used: u8) -> Result<(), VaultError> {
-    strict_write(path, used.to_string().as_bytes()).map(drop)
+fn write_misses(path: &Path, misses: Misses) -> Result<(), VaultError> {
+    strict_write(path, &misses.to_bytes()).map(drop)
 }
 pub fn store_plaintext_seed(id_dir: &Path, mnemonic: &str) -> Result<(), VaultError> {
     try_acquire_job()?.store_plaintext_seed(id_dir, mnemonic)
@@ -890,7 +904,7 @@ pub fn has_stored_mnemonic(id_dir: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     pub(crate) static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -957,49 +971,49 @@ mod tests {
     }
 
     #[test]
-    fn wrong_pins_count_on_disk_and_the_tenth_exhausts_them() {
+    fn wrong_pins_count_on_disk_and_the_third_waits() {
         let _serial = TEST_LOCK.blocking_lock();
         let dir = sealed_identity("right-pin");
-        for tries_left in (1..MAX_PIN_ATTEMPTS).rev() {
+        for (misses, wait) in [(1, 0), (2, 0), (3, 600)] {
             // A fresh job each time, as after a restart: only the file counts.
             let result = try_acquire_job()
                 .unwrap()
                 .unlock_counted(dir.path(), "wrong-pin");
             assert!(
-                matches!(result, Err(VaultError::WrongPin { tries_left: t }) if t == tries_left),
-                "{tries_left}"
+                matches!(result, Err(VaultError::WrongPin { misses: m, wait: w })
+                    if m == misses && w.as_secs() == wait),
+                "{misses}"
             );
         }
         let job = try_acquire_job().unwrap();
-        assert!(matches!(
-            job.unlock_counted(dir.path(), "wrong-pin"),
-            Err(VaultError::PinAttemptsExhausted)
-        ));
         let before = KDF_CALLS.with(|calls| calls.get());
         assert!(matches!(
             job.unlock_counted(dir.path(), "right-pin"),
-            Err(VaultError::PinAttemptsExhausted)
+            Err(VaultError::Wait { misses: 3, .. })
         ));
-        assert_eq!(
-            KDF_CALLS.with(|calls| calls.get()),
-            before,
-            "no try is left"
-        );
+        assert_eq!(KDF_CALLS.with(|calls| calls.get()), before);
     }
 
     #[test]
-    fn a_right_pin_starts_the_count_over() {
+    fn an_earlier_releases_count_carries_over_as_two_at_most() {
         let _serial = TEST_LOCK.blocking_lock();
-        let dir = sealed_identity("right-pin");
-        let job = try_acquire_job().unwrap();
-        for _ in 0..MAX_PIN_ATTEMPTS - 1 {
-            assert!(job.unlock_counted(dir.path(), "wrong-pin").is_err());
+        for (earlier, first) in [("1", 2), ("9", 3), ("not a count", 3)] {
+            let dir = sealed_identity("right-pin");
+            std::fs::write(dir.path().join(PIN_ATTEMPTS_FILE), earlier).unwrap();
+            let job = try_acquire_job().unwrap();
+            assert!(matches!(
+                job.unlock_counted(dir.path(), "wrong-pin"),
+                Err(VaultError::WrongPin { misses, .. }) if misses == first
+            ));
         }
+        let dir = sealed_identity("right-pin");
+        std::fs::write(dir.path().join(PIN_ATTEMPTS_FILE), "9").unwrap();
+        let job = try_acquire_job().unwrap();
         let unlocked = job.unlock_counted(dir.path(), "right-pin").unwrap();
         assert_eq!(unlocked.mnemonic(), Some("phrase"));
         assert!(matches!(
             job.unlock_counted(dir.path(), "wrong-pin"),
-            Err(VaultError::WrongPin { tries_left: 9 })
+            Err(VaultError::WrongPin { misses: 1, .. })
         ));
     }
 
@@ -1010,15 +1024,15 @@ mod tests {
         let job = try_acquire_job().unwrap();
         assert!(matches!(
             job.reveal_mnemonic(dir.path(), Some("wrong-pin")),
-            Err(VaultError::WrongPin { tries_left: 9 })
+            Err(VaultError::WrongPin { misses: 1, .. })
         ));
         assert!(matches!(
             job.prepare_protection(dir.path(), "new-pin-1", Some("wrong-pin")),
-            Err(VaultError::WrongPin { tries_left: 8 })
+            Err(VaultError::WrongPin { misses: 2, .. })
         ));
         assert!(matches!(
             job.prepare_unprotection(dir.path(), "wrong-pin"),
-            Err(VaultError::WrongPin { tries_left: 7 })
+            Err(VaultError::WrongPin { misses: 3, .. })
         ));
     }
 
@@ -1033,19 +1047,7 @@ mod tests {
         ));
         assert!(matches!(
             job.unlock_counted(dir.path(), "wrong-pin"),
-            Err(VaultError::WrongPin { tries_left: 9 })
-        ));
-    }
-
-    #[test]
-    fn an_unreadable_count_leaves_one_try() {
-        let _serial = TEST_LOCK.blocking_lock();
-        let dir = sealed_identity("right-pin");
-        std::fs::write(dir.path().join(PIN_ATTEMPTS_FILE), b"garbled").unwrap();
-        let job = try_acquire_job().unwrap();
-        assert!(matches!(
-            job.unlock_counted(dir.path(), "wrong-pin"),
-            Err(VaultError::PinAttemptsExhausted)
+            Err(VaultError::WrongPin { misses: 1, .. })
         ));
     }
 

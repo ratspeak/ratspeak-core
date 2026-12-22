@@ -1,0 +1,52 @@
+//! The one passcode that locks Ratspeak and Ratspeak Core together. While
+//! locked the network stays up, and the host refuses every read and write but
+//! a short list. `unlock_identity` takes the passcode too.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Ack, Secret};
+
+/// The choices for [`AppLock::minutes`] besides only after a restart.
+pub const LOCK_MINUTES: &[u32] = &[0, 5, 10, 20, 30, 60];
+pub const DEFAULT_LOCK_MINUTES: u32 = 5;
+
+crate::commands! {
+    GetAppLock = "api_app_lock" {} -> AppLock;
+    /// A first passcode, or a new one in place of `current`. Refused with
+    /// `passcode_too_short`, `passcode_too_common`, `wrong_passcode`, or
+    /// `passcode_wait`.
+    SetAppPasscode = "set_app_passcode" { passcode: Secret, current: Option<Secret> } -> AppLock;
+    RemoveAppPasscode = "remove_app_passcode" { current: Secret } -> AppLock;
+    /// One of [`LOCK_MINUTES`] away, or null for only after a restart.
+    SetAppLockMinutes = "set_app_lock_minutes" { minutes: Option<u32> } -> AppLock;
+    LockApp = "lock_app" {} -> AppLock;
+    /// Open a locked app with a recovery phrase or an exported identity (`pin`
+    /// opens a protected one), whatever the wait. The passcode ends.
+    RecoverAppLock = "recover_app_lock" { secret: Secret, pin: Option<Secret> } -> AppLock;
+    /// Someone types or clicks in a window. On a computer, where one can stay
+    /// open all day, being away also means this stopped.
+    AppInUse = "app_in_use" {} -> Ack;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AppLock {
+    pub passcode: bool,
+    pub locked: bool,
+    /// Minutes away before it locks; null is only after a restart.
+    pub minutes: Option<u32>,
+    /// Wrong passcodes since the last right one, and seconds until another try.
+    pub misses: u32,
+    pub wait_secs: u64,
+    /// The profile is encrypted, so it can have a passcode.
+    pub available: bool,
+    /// A recovery phrase ended the last passcode, and there is no new one yet.
+    pub ended: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AppLockChanged {
+    pub passcode: bool,
+    pub locked: bool,
+}

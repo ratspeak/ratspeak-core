@@ -50,7 +50,7 @@ pub struct OwnerRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FailureRecord {
     /// `newer_schema`, `legacy_profile`, `no_space`, `adoption_failed`,
-    /// `key_lost`, or `keystore_unavailable`.
+    /// `key_lost`, `passcode_needed`, or `keystore_unavailable`.
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<i64>,

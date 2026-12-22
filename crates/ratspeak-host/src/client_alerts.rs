@@ -186,9 +186,19 @@ impl About {
 pub struct Conditions {
     pub notifications_on: bool,
     pub messenger_visible: bool,
+    /// The app is locked: an alert says only that something came.
+    pub locked: bool,
 }
 
 impl Conditions {
+    fn preview(&self, registered: Option<NotificationPreview>) -> NotificationPreview {
+        if self.locked {
+            NotificationPreview::Neither
+        } else {
+            registered.unwrap_or_default()
+        }
+    }
+
     /// An app's alert posts only while notifications are on and none of its
     /// windows is on screen.
     fn may_post(&self, app: &str) -> bool {
@@ -279,7 +289,7 @@ pub fn decide(
                 );
                 if let Some(plural) = &alert.plural {
                     // Only the level lets a name or the text on the alert.
-                    let level = match alert.preview.unwrap_or_default() {
+                    let level = match now.preview(alert.preview) {
                         NotificationPreview::Neither => Level::Neither,
                         level => {
                             let sender = caller_name(&match conversation {
@@ -417,7 +427,14 @@ pub fn decide(
                 .filter(|(app, _)| now.may_post(app))
                 .filter_map(|(app, registration)| {
                     let alert = registration.channel.as_ref()?;
-                    Some(counted_other(app, registration, alert, posted, &topic))
+                    Some(counted_other(
+                        app,
+                        registration,
+                        alert,
+                        posted,
+                        now.preview(alert.preview),
+                        &topic,
+                    ))
                 })
                 .collect()
         }
@@ -446,7 +463,14 @@ pub fn decide(
                 .filter(|(app, _)| now.may_post(app))
                 .filter_map(|(app, registration)| {
                     let alert = registration.game.as_ref()?;
-                    Some(counted_other(app, registration, alert, posted, &topic))
+                    Some(counted_other(
+                        app,
+                        registration,
+                        alert,
+                        posted,
+                        now.preview(alert.preview),
+                        &topic,
+                    ))
                 })
                 .collect()
         }
@@ -643,13 +667,13 @@ fn counted_other(
     registration: &Registration,
     alert: &CountedAlert,
     posted: &BTreeMap<String, Posted>,
+    preview: NotificationPreview,
     topic: &Topic<'_>,
 ) -> Action {
     let kind = match topic.of {
         Counted::Channel => "channel",
         Counted::Game => "game",
     };
-    let preview = alert.preview.unwrap_or_default();
     let id = match preview {
         NotificationPreview::Neither => format!("{app}.{kind}s"),
         _ => format!("{app}.{kind}.{}", topic.key),
@@ -1142,12 +1166,13 @@ impl ClientAlertsHub {
         let Some(sink) = &self.sink else {
             return;
         };
+        let state = self.state.upgrade();
         let now = Conditions {
-            notifications_on: self
-                .state
-                .upgrade()
+            notifications_on: state
+                .as_ref()
                 .is_some_and(|state| state.native_notifications_enabled()),
             messenger_visible: inner.messenger_visible,
+            locked: state.is_some_and(|state| state.app_lock_due()),
         };
         for action in decide(&inner.registrations, &inner.posted, now, happening) {
             match action {
@@ -1507,6 +1532,7 @@ mod tests {
     const ON: Conditions = Conditions {
         notifications_on: true,
         messenger_visible: false,
+        locked: false,
     };
 
     fn posts(actions: &[Action]) -> Vec<&ClientAlert> {

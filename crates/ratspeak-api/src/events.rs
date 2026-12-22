@@ -3,7 +3,7 @@
 //! `host_clients` belongs to the IPC protocol and is defined there.
 
 use crate::{
-    Event, activity, attention, bridge, channel_hub, channels, contacts, games, identity,
+    Event, activity, app_lock, attention, bridge, channel_hub, channels, contacts, games, identity,
     interfaces, messaging, network, rsnode, settings, system, voice,
 };
 
@@ -107,6 +107,8 @@ events! {
     IdentityReset = "identity_reset" => identity::IdentityReset;
     LxmfIdentity = "lxmf_identity" => identity::LxmfIdentity;
     HardwareLocked = "hardware_locked" => identity::HardwareLocked;
+    /// The app locked or opened, or its passcode came or went.
+    AppLockChanged = "app_lock_changed" => app_lock::AppLockChanged;
     IdentityPruneCompleted = "identity_prune_completed" => identity::IdentityPruneCompleted;
     IdentityError = "identity_error" => identity::IdentityError;
     /// An identity Ratspeak handed over, as `import_handover` takes it; the

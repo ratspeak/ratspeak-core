@@ -463,11 +463,9 @@ async fn a_host_killed_in_a_switch_comes_back_whole() {
         );
         if now == elm {
             assert_eq!(
-                info["identity"]["locked"], true,
-                "round {round}: Elm came back without its passcode"
+                info["identity"]["locked"], false,
+                "round {round}: only the host restarted"
             );
-            let unlocked = call(&network, "unlock_identity", json!({ "secret": PASSCODE })).await;
-            assert_eq!(unlocked["ok"], true, "round {round}: {unlocked}");
         }
         ready(&network, "the active identity").await;
         let (messenger, _m) = connect(root.path(), ClientKind::Messenger).await;

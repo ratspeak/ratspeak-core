@@ -364,6 +364,7 @@ fn failed(failure: embedded::Failure) -> Failure {
         embedded::Failure::AdoptionFailed => Failure::AdoptionFailed,
         embedded::Failure::LegacyProfile => Failure::LegacyProfile,
         embedded::Failure::KeyLost => Failure::KeyLost,
+        embedded::Failure::PasscodeNeeded => Failure::PasscodeNeeded,
         embedded::Failure::KeystoreUnavailable => Failure::KeystoreUnavailable,
         // Only an offline host asks for the exact schema; the tunnel never does.
         embedded::Failure::SchemaMismatch => Failure::Storage,

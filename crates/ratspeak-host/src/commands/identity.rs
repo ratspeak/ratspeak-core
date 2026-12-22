@@ -36,6 +36,8 @@ use ratspeak_runtime::vault::identity_text::{
     EncryptedIdentityBackupV2, KeyBytes, ParsedIdentityImport, base32_encode_padded,
     parse_private_identity,
 };
+use ratspeak_runtime::vault::opened;
+use ratspeak_runtime::vault::profile_key::passcode::{PasscodeError, wait_refusal, wrong_words};
 
 fn identity_activity_reset_error(_error: ActivityRecorderError) -> AppError {
     tracing::error!(
@@ -228,6 +230,7 @@ pub async fn api_list_identities(
     // Tag each row hardware-backed if its on-disk artifact is a `.hwid`, and
     // expose its PIV serial so the UI can badge it / detect an absent key.
     let dir = state.config.data_dir.join("identities");
+    let app_passcode = state.app_has_passcode();
     Ok(identities
         .into_iter()
         .map(|(backup, record)| {
@@ -237,8 +240,9 @@ pub async fn api_list_identities(
             IdentitySummary {
                 is_hardware,
                 hw_serial: is_hardware.then(|| read_hwid_serial(&hwid_path)).flatten(),
-                // Software identity sealed with a passcode (at-rest encrypted)?
-                passcode_protected: id_dir.join("identity.enc").exists(),
+                // Its key opens with the app's passcode, or a PIN of its own.
+                passcode_protected: !is_hardware
+                    && (app_passcode || id_dir.join("identity.enc").exists()),
                 // Does it have a recovery phrase we can re-display (sidecar or sealed)?
                 has_mnemonic: ratspeak_runtime::vault::has_stored_mnemonic(&id_dir),
                 backup: Some(backup),
@@ -368,8 +372,8 @@ pub async fn restore_seed_identity(
     brought(&state, imported).await
 }
 
-/// Add or change a passcode on a software identity (at-rest encryption). The
-/// identity is sealed on disk; the next launch will prompt for the passcode.
+/// Add or change the app's passcode, named by a software identity as before the
+/// app had one. A profile this device could not encrypt seals the identity.
 #[ratspeak_host_macros::command(contract = ratspeak_api::identity::SetIdentityPasscode)]
 pub async fn set_identity_passcode(
     state: State<'_, Arc<AppState>>,
@@ -381,6 +385,11 @@ pub async fn set_identity_passcode(
     let pin = args.passcode.expose();
     if pin.chars().count() < 6 || pin.len() > vault::MAX_PASSCODE_BYTES {
         return Err(AppError::bad_request("PIN must be at least 6 characters"));
+    }
+    if super::app_lock::available(&state).await
+        && protected_identity_kind(&state, &args.hash) != Some(LockKind::Hardware)
+    {
+        return super::app_lock::set_from_identity(&state, args).await;
     }
     let generation = state.current_identity_session_generation();
     let id_dir = state.config.data_dir.join("identities").join(&args.hash);
@@ -399,7 +408,7 @@ pub async fn set_identity_passcode(
     .map_err(|_| AppError::internal("set_passcode task panicked"))?;
     let (job, prepared) = match prepared {
         Ok(prepared) => prepared,
-        Err(error) => return Err(pin_refusal(&state, &args.hash, error).await),
+        Err(error) => return Err(pin_refusal(error)),
     };
     let identity_lifecycle = state.identity_switch_lock.lock_owned().await;
     if generation != state.current_identity_session_generation() {
@@ -430,7 +439,7 @@ pub async fn set_identity_passcode(
     Ok(Ack { ok: true })
 }
 
-/// Remove a passcode (decrypt the identity back to a plaintext key file).
+/// Remove the app's passcode, or the PIN an identity still has of its own.
 #[ratspeak_host_macros::command(contract = ratspeak_api::identity::RemoveIdentityPasscode)]
 pub async fn remove_identity_passcode(
     state: State<'_, Arc<AppState>>,
@@ -438,6 +447,9 @@ pub async fn remove_identity_passcode(
 ) -> AppResult<Ack> {
     if !validate_hex(&args.hash, 16, 128) {
         return Err(AppError::bad_request("Invalid hash"));
+    }
+    if state.app_has_passcode() && protected_identity_kind(&state, &args.hash).is_none() {
+        return super::app_lock::remove(&state, args.passcode).await;
     }
     let generation = state.current_identity_session_generation();
     let id_dir = state.config.data_dir.join("identities").join(&args.hash);
@@ -451,7 +463,7 @@ pub async fn remove_identity_passcode(
     .map_err(|_| AppError::internal("remove_passcode task panicked"))?;
     let (job, prepared) = match prepared {
         Ok(prepared) => prepared,
-        Err(error) => return Err(pin_refusal(&state, &args.hash, error).await),
+        Err(error) => return Err(pin_refusal(error)),
     };
     let identity_lifecycle = state.identity_switch_lock.lock_owned().await;
     if generation != state.current_identity_session_generation() {
@@ -488,9 +500,14 @@ pub async fn reveal_identity_mnemonic(
         return Err(AppError::bad_request("Invalid hash"));
     }
     require_active(&state, &args.hash)?;
-    // A protected phrase decrypts only with its passcode; any other needs a confirmation.
+    // A protected phrase decrypts only with its PIN; any other needs the app's
+    // passcode, or a confirmation where there is none.
     if protected_identity_kind(&state, &args.hash) != Some(LockKind::Passcode) {
-        confirmation(args.confirmed)?;
+        if state.app_has_passcode() {
+            super::app_lock::check(&state, args.passcode.clone()).await?;
+        } else {
+            confirmation(args.confirmed)?;
+        }
     }
     let id_dir = state.config.data_dir.join("identities").join(&args.hash);
     let passcode = args.passcode;
@@ -503,7 +520,7 @@ pub async fn reveal_identity_mnemonic(
     .map_err(|_| AppError::internal("reveal_mnemonic task panicked"))?;
     match phrase {
         Ok(mnemonic) => Ok(RevealedMnemonic { mnemonic }),
-        Err(error) => Err(pin_refusal(&state, &args.hash, error).await),
+        Err(error) => Err(pin_refusal(error)),
     }
 }
 
@@ -531,7 +548,12 @@ async fn reauthorize_keeping(
         return Err(AppError::bad_request("Invalid identity hash"));
     }
     require_active(state, hash)?;
-    match protected_identity_kind(state, hash) {
+    let kind = protected_identity_kind(state, hash);
+    if state.app_has_passcode() && kind != Some(LockKind::Passcode) {
+        super::app_lock::check(state, passcode.clone()).await?;
+        return Ok(passcode);
+    }
+    match kind {
         Some(LockKind::Passcode) => {
             let passcode =
                 passcode.ok_or_else(|| AppError::unauthorized("Enter this identity's PIN"))?;
@@ -547,9 +569,8 @@ async fn reauthorize_keeping(
             match checked {
                 Ok(passcode) => Ok(passcode),
                 Err(
-                    error @ (vault::VaultError::WrongPin { .. }
-                    | vault::VaultError::PinAttemptsExhausted),
-                ) => Err(pin_refusal(state, hash, error).await),
+                    error @ (vault::VaultError::WrongPin { .. } | vault::VaultError::Wait { .. }),
+                ) => Err(pin_refusal(error)),
                 Err(other) => Err(AppError::internal(other.to_string())),
             }
         }
@@ -561,91 +582,17 @@ async fn reauthorize_keeping(
     }
 }
 
-/// Code of the refusal whose PIN erased the identity.
-pub const IDENTITY_ERASED: &str = "identity_erased";
-/// From this many tries left, a wrong PIN warns that the identity will be erased.
-const PIN_WARNING_TRIES: u8 = 3;
-
-/// A PIN that `hash`'s own vault refused. A wrong one reads as one, warning
-/// of the erase once few tries are left; after the last the identity is
-/// erased, as removing it does. Any other failure keeps its own words.
-pub(crate) async fn pin_refusal(
-    state: &Arc<AppState>,
-    hash: &str,
-    error: vault::VaultError,
-) -> AppError {
-    let id_dir = state.config.data_dir.join("identities").join(hash);
+/// A PIN of an identity's own that was wrong, or came too soon after others.
+/// Any other failure keeps its own words.
+pub(crate) fn pin_refusal(error: vault::VaultError) -> AppError {
     match error {
-        vault::VaultError::WrongPin { tries_left } => {
-            wrong_pin(tries_left, vault::has_stored_mnemonic(&id_dir))
+        vault::VaultError::WrongPin { misses, wait } => {
+            AppError::unauthorized(wrong_words("PIN", misses, wait))
         }
-        vault::VaultError::PinAttemptsExhausted => {
-            let had_phrase = vault::has_stored_mnemonic(&id_dir);
-            match erase_identity(state, hash).await {
-                Ok(()) => identity_erased(had_phrase),
-                Err(error) => {
-                    tracing::error!(code = %error.code, "an identity out of PIN tries was not erased");
-                    AppError::internal(
-                        "Too many wrong PINs. Ratspeak Core couldn't finish erasing this identity \
-                         and will try again with the next PIN.",
-                    )
-                }
-            }
-        }
+        vault::VaultError::Wait { wait, .. } => AppError::unauthorized(wait_refusal("PIN", wait)),
         vault::VaultError::Auth => AppError::unauthorized("Incorrect PIN"),
         other => AppError::bad_request(other.to_string()),
     }
-}
-
-fn wrong_pin(tries_left: u8, has_phrase: bool) -> AppError {
-    if tries_left > PIN_WARNING_TRIES {
-        return AppError::unauthorized("Incorrect PIN");
-    }
-    let tries = if tries_left == 1 { "try" } else { "tries" };
-    let way_back = if has_phrase {
-        "Its recovery phrase restores it."
-    } else {
-        "It has no recovery phrase, so only a backup restores it."
-    };
-    AppError::unauthorized(format!(
-        "Incorrect PIN. {tries_left} {tries} left before this identity is erased. {way_back}"
-    ))
-    .with_tries_left(tries_left)
-}
-
-fn identity_erased(had_phrase: bool) -> AppError {
-    let way_back = if had_phrase {
-        "Its recovery phrase restores it."
-    } else {
-        "It had no recovery phrase, so only a backup restores it."
-    };
-    AppError::new(
-        IDENTITY_ERASED,
-        format!("Too many wrong PINs, so this identity was erased. {way_back}"),
-    )
-}
-
-/// Erase `hash` and everything it holds, as removing it does.
-async fn erase_identity(state: &Arc<AppState>, hash: &str) -> AppResult<()> {
-    let lifecycle = acquire_identity_mutation(state, state.activity_request_fence()).await?;
-    let (pool, data_root, owned) = (
-        state.db.clone(),
-        state.config.data_root.clone(),
-        hash.to_owned(),
-    );
-    remove_identity_held(
-        state,
-        hash,
-        &lifecycle,
-        identity_activity_reset_error,
-        move || {
-            db::delete_identity(&pool, &owned, true).map_err(AppError::internal)?;
-            crate::lxmf::LxmfManager::purge_identity_profile(&data_root, &owned, true)
-                .map_err(|error| AppError::internal(error.to_string()))
-        },
-    )
-    .await
-    .map(drop)
 }
 
 /// Remove `hash` with its data. A live or locked identity's session ends
@@ -796,38 +743,43 @@ pub(crate) async fn unlock_protected_identity(
     // lives in the actual worker if this awaiting command is cancelled.
     let unlocked = if kind == Some(LockKind::Passcode) {
         let hash = expected_hash.clone();
-        let id_dir = state.config.data_dir.join("identities").join(&hash);
+        let app_dir = state.config.data_dir.clone();
         let passcode = secret.clone();
         let job =
             vault::try_acquire_job().map_err(|e| AppError::service_unavailable(e.to_string()))?;
         let unlocked = tokio::task::spawn_blocking(move || {
-            let decoded = job.unlock_counted(&id_dir, passcode.expose())?;
-            let identity = Identity::from_private_key(decoded.key())
-                .map_err(|_| vault::VaultError::InvalidFormat("private identity".into()))?;
-            if hex::encode(identity.hash) != hash {
-                return Err(vault::VaultError::InvalidFormat(
-                    "vault identity does not match selected profile".into(),
-                ));
-            }
-            Ok::<_, vault::VaultError>(identity)
+            let opened = opened::fold_pin(&app_dir, &hash, passcode.expose(), &job)?;
+            opened::fold_same_pins(&app_dir, passcode.expose(), &job);
+            Ok::<_, PasscodeError>(opened)
         })
         .await
         .map_err(|_| AppError::internal("identity unlock task panicked"))?;
         match unlocked {
-            Ok(identity) => Some(identity),
-            Err(error @ vault::VaultError::WrongPin { .. }) => {
-                let refusal = pin_refusal(&state, &expected_hash, error).await;
+            Ok((identity, folded)) => {
+                if folded {
+                    state.fold_auto_lock();
+                    state.app_opened(true);
+                }
+                Some(identity)
+            }
+            Err(PasscodeError::Unchecked(
+                error @ (vault::VaultError::WrongPin { misses, wait }
+                | vault::VaultError::Wait { misses, wait }),
+            )) => {
                 return Ok(UnlockOutcome {
                     ok: false,
                     kind: LockKind::Passcode,
                     failure: Some(UnlockFailure {
-                        error: refusal.message,
+                        error: pin_refusal(error).message,
                         locked: false,
-                        remaining: refusal.tries_left,
+                        remaining: None,
+                        misses: Some(misses),
+                        wait_secs: Some(wait.as_secs()),
                     }),
                 });
             }
-            Err(error) => return Err(pin_refusal(&state, &expected_hash, error).await),
+            Err(PasscodeError::Unchecked(error)) => return Err(pin_refusal(error)),
+            Err(error) => return Err(super::app_lock::refused(error)),
         }
     } else {
         None
@@ -894,17 +846,22 @@ pub(crate) async fn unlock_protected_identity(
             error: msg,
             locked,
             remaining,
+            misses: None,
+            wait_secs: None,
         }),
     })
 }
 
-/// Unlock the active protected identity. For software identities, `secret` is
-/// the at-rest encryption PIN; for hardware identities, it is the token PIN.
+/// Open the locked app with its passcode, or the active protected identity:
+/// a hardware one with its token's PIN, or one still under a PIN of its own.
 #[ratspeak_host_macros::command(contract = ratspeak_api::identity::UnlockIdentity)]
 pub async fn unlock_identity(
     state: State<'_, Arc<AppState>>,
     secret: Secret,
 ) -> AppResult<UnlockOutcome> {
+    if state.app_locked() {
+        return super::app_lock::unlock(&state, secret).await;
+    }
     unlock_protected_identity(Arc::clone(&state), secret).await
 }
 

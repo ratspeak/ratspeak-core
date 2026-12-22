@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use rns_identity::identity::Identity;
 
-use crate::boot;
 use crate::native::NativeKeystore;
 use crate::profile_key::passcode::{self, PasscodeError};
 use crate::profile_key::{self, FileKeystore, Keystore, ProfileKey, ProfileKeyError};
+use crate::{VaultError, VaultJob, boot};
 
 /// Where a new profile's device secret goes. Opening needs no choice: the
 /// key file names its own.
@@ -124,6 +124,20 @@ pub fn recover(
     Ok(key)
 }
 
+/// [`recover`] into whichever keystore the profile already uses.
+pub fn recover_in_place(
+    app_dir: &Path,
+    hash: &str,
+    private_key: &[u8],
+) -> Result<ProfileKey, ProfileKeyError> {
+    let dir = app_dir.canonicalize()?;
+    let file = FileKeystore::beside(&dir);
+    let store = profile_key::store_of(&dir, &[&NativeKeystore, &file])?;
+    let key = profile_key::recover(&dir, hash, private_key, store)?;
+    held().insert(dir, key.clone());
+    Ok(key)
+}
+
 /// Open the profile in `app_dir` with the passcode someone typed, for this
 /// and later processes until the device restarts.
 pub fn unlock(app_dir: &Path, typed: &str) -> Result<ProfileKey, PasscodeError> {
@@ -186,6 +200,71 @@ pub fn remove_passcode(app_dir: &Path) -> Result<(), ProfileKeyError> {
     let file = FileKeystore::beside(&dir);
     let store = profile_key::store_of(&dir, &[&NativeKeystore, &file])?;
     passcode::remove(&dir, &key, store)
+}
+
+/// Open `hash`, an identity still under a PIN of its own, and end that PIN:
+/// it becomes the passcode of an encrypted profile that has none, and the
+/// identity opens with the profile from now on. In a plain profile the
+/// identity keeps its PIN, and the answer says false.
+pub fn fold_pin(
+    app_dir: &Path,
+    hash: &str,
+    pin: &str,
+    job: &VaultJob,
+) -> Result<(Identity, bool), PasscodeError> {
+    let home = app_dir.join("identities").join(hash);
+    let prepared = job
+        .prepare_unprotection(&home, pin)
+        .map_err(PasscodeError::Unchecked)?;
+    let identity = Identity::from_private_key(prepared.key()).map_err(|_| {
+        PasscodeError::Unchecked(VaultError::InvalidFormat("private identity".into()))
+    })?;
+    if hex::encode(identity.hash) != hash {
+        return Err(PasscodeError::Unchecked(VaultError::InvalidFormat(
+            "vault identity does not match selected profile".into(),
+        )));
+    }
+    let encrypted = key(app_dir)?.is_some();
+    if encrypted {
+        admit(app_dir, prepared.key())?;
+        // First, so the key is never left with no PIN at all.
+        if !passcode::is_set(app_dir)? {
+            set_passcode(app_dir, pin)?;
+        }
+        job.commit_unprotection(prepared)
+            .map_err(PasscodeError::Unchecked)?;
+    }
+    Ok((identity, encrypted))
+}
+
+/// [`fold_pin`] every other identity that `passcode` opens too. One it does
+/// not open has not been tried: that is no miss.
+pub fn fold_same_pins(app_dir: &Path, passcode: &str, job: &VaultJob) {
+    let Ok(entries) = std::fs::read_dir(app_dir.join("identities")) else {
+        return;
+    };
+    for home in entries.flatten().map(|entry| entry.path()) {
+        let (Ok(vault), Some(hash)) = (
+            crate::read_vault(&home.join("identity.enc")),
+            home.file_name().and_then(|name| name.to_str()),
+        ) else {
+            continue;
+        };
+        if job.decrypt_identity(passcode, &vault).is_ok()
+            && let Err(error) = fold_pin(app_dir, hash, passcode, job)
+        {
+            tracing::warn!(
+                reason = "pin_not_folded",
+                kind = error.reason(),
+                "an identity keeps its PIN until it is next opened"
+            );
+        }
+    }
+}
+
+/// The next host asks for the passcode even if this device stays on.
+pub fn forget_unlocked(app_dir: &Path) -> Result<(), ProfileKeyError> {
+    passcode::forget_opened(app_dir)
 }
 
 /// Its key, only when this process already holds it.
@@ -398,6 +477,51 @@ mod tests {
         forget(dir.path());
         assert!(key(dir.path()).unwrap().is_some());
         assert!(!was_locked(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn an_identitys_pin_becomes_the_passcode_and_the_same_one_elsewhere_joins() {
+        let _serial = crate::tests::TEST_LOCK.blocking_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let job = crate::try_acquire_job().unwrap();
+        let add = |pin: &str| {
+            let identity = Identity::new();
+            let hash = hex::encode(identity.hash);
+            let home = app.join("identities").join(&hash);
+            std::fs::create_dir_all(&home).unwrap();
+            let key = identity.get_private_key().unwrap();
+            std::fs::write(home.join("identity"), &key[..]).unwrap();
+            job.protect_identity(&home, pin, None).unwrap();
+            (hash, home)
+        };
+        let (first, first_home) = add("old-pin");
+        // A plain profile has nothing to fold into.
+        fold_pin(app, &first, "old-pin", &job).unwrap();
+        assert!(first_home.join("identity.enc").exists());
+
+        key_or_new(app, KeystoreChoice::File).unwrap();
+        let ((_, same_home), (other, other_home)) = (add("old-pin"), add("another-pin"));
+        assert!(fold_pin(app, &first, "wrong-pin", &job).is_err());
+        assert!(!has_passcode(app).unwrap());
+        fold_pin(app, &first, "old-pin", &job).unwrap();
+        fold_same_pins(app, "old-pin", &job);
+        assert!(has_passcode(app).unwrap());
+        for home in [&first_home, &same_home] {
+            assert!(!home.join("identity.enc").exists());
+            assert!(crate::read_identity(&home.join("identity")).is_ok());
+        }
+        assert!(other_home.join("identity.enc").exists());
+        assert!(!other_home.join("pin-attempts").exists());
+        assert_eq!(profile_key::identities(app).unwrap().len(), 2);
+
+        // A different PIN joins without changing the passcode.
+        fold_pin(app, &other, "another-pin", &job).unwrap();
+        assert_eq!(profile_key::identities(app).unwrap().len(), 3);
+        passcode::forget_opened(app).unwrap();
+        forget(app);
+        assert!(unlock(app, "another-pin").is_err());
+        unlock(app, "old-pin").unwrap();
     }
 
     #[test]

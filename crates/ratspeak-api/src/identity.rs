@@ -9,7 +9,8 @@ use crate::{Ack, Secret};
 crate::commands! {
     GetIdentity = "api_identity" {} -> ActiveIdentity;
     ListIdentities = "api_list_identities" {} -> Vec<IdentitySummary>;
-    /// Unlock a passcode or hardware identity with its secret.
+    /// Unlock the app with its passcode, or else the active identity with its
+    /// security key's PIN, or a PIN of its own from before the app had one.
     UnlockIdentity = "unlock_identity" { secret: Secret } -> UnlockOutcome;
 
     /// A fresh recoverable identity; its phrase is shown once.
@@ -480,6 +481,12 @@ pub struct UnlockFailure {
     pub locked: bool,
     /// PIN attempts left, when the token reported them.
     pub remaining: Option<u8>,
+    /// Wrong passcodes since the last right one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub misses: Option<u32>,
+    /// Seconds until another passcode can be tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_secs: Option<u64>,
 }
 
 /// An identity switch began; `generation` is the session it opens.
@@ -609,6 +616,8 @@ mod tests {
                     error: "2 attempts remaining".into(),
                     locked: false,
                     remaining: Some(2),
+                    misses: None,
+                    wait_secs: None,
                 }),
             },
             json!({
@@ -705,6 +714,8 @@ mod tests {
                 error: "PIN locked".into(),
                 locked: true,
                 remaining: None,
+                misses: None,
+                wait_secs: None,
             }),
         };
         let wire = json!({
