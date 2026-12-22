@@ -21,6 +21,7 @@ ratspeak-common = { path = "../ratspeak-common" }
 ratspeak-diagnostics = { path = "../ratspeak-diagnostics" }
 ratspeak-host = { path = "../ratspeak-host", default-features = false, features = ["ble", "rnode-tcp", "mobile-throttle", "seed", "lxst-voice", "bridge-phone"] }
 ratspeak-ipc = { path = "../ratspeak-ipc" }
+ratspeak-vault = { path = "../ratspeak-vault" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 tracing = { workspace = true }
 

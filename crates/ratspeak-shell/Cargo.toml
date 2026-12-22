@@ -29,6 +29,8 @@ block2 = "0.6"
 libc = "0.2"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+ratspeak-vault = { path = "../ratspeak-vault", version = "1.0.2" }
+zeroize = "1"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

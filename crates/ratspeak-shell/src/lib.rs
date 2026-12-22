@@ -19,6 +19,8 @@ pub mod core_host;
 pub mod download;
 mod error;
 pub mod installed;
+#[cfg(target_os = "ios")]
+mod ios_backup;
 pub mod ios_group;
 #[cfg(target_os = "ios")]
 pub mod ios_host;
@@ -123,7 +125,8 @@ pub enum Blocked {
     Removed,
     /// iOS, another app: Ratspeak Core is not installed.
     NotInstalled,
-    /// Desktop: the host is adopting a Ratspeak 1.x profile, once.
+    /// Desktop: the host is adopting a Ratspeak 1.x profile, or encrypting
+    /// one that was plain, once.
     Adopting,
     /// Desktop: the one-time update did not finish (no space, or a failed
     /// check); the 1.x data is as it was.
@@ -425,7 +428,11 @@ fn seen(data_root: &Path) -> Seen {
                 })
                 .or_else(|| owner::turned_off(data_root).then_some(Blocked::Stopped)),
         ),
-        Ok(Holder::Host(record)) if record.phase == Phase::Adopting => Seen::Adopting,
+        Ok(Holder::Host(record))
+            if record.phase == Phase::Adopting || record.stage.as_deref() == Some("encrypt") =>
+        {
+            Seen::Adopting
+        }
         Ok(Holder::Host(_)) => Seen::HostStarting,
         Ok(Holder::OldApp) => Seen::OldApp,
     }

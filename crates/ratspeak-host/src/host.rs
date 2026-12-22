@@ -55,6 +55,9 @@ pub struct HostOptions {
     /// Open only a profile whose stored schema is exactly this build's, and
     /// leave any other untouched ([`SchemaMismatch`]): the offline host.
     pub exact_schema: bool,
+    /// Where a profile's first key puts its device secret. The apps' hosts
+    /// name the device's keystore.
+    pub keystore: crate::KeystoreChoice,
 }
 
 /// A profile whose schema is not exactly this build's, refused untouched
@@ -216,6 +219,14 @@ pub fn failure_record(error: &HostError) -> Option<ratspeak_ipc::owner::FailureR
             detail: Some(failure.to_string()),
             ..record(failure.reason())
         });
+    }
+    if let Some(key) = crate::db::cipher::key_error(error.as_ref()) {
+        use ratspeak_vault::profile_key::ProfileKeyError;
+        return Some(record(match key {
+            ProfileKeyError::KeystoreUnavailable(_) => "keystore_unavailable",
+            ProfileKeyError::Newer(_) => "newer_schema",
+            _ => "key_lost",
+        }));
     }
     let newer = error.downcast_ref::<crate::db::NewerSchema>().or_else(|| {
         error
@@ -433,6 +444,41 @@ async fn adopt_if_legacy(
     Ok(())
 }
 
+/// Encrypt what is still plain; a profile that cannot be is served as it is.
+async fn protect(
+    root: &Path,
+    keystore: crate::KeystoreChoice,
+    note: &mut OwnerNote,
+) -> Result<(), HostError> {
+    let (sizes, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let root = root.to_path_buf();
+    let work = tokio::task::spawn_blocking(move || {
+        ratspeak_runtime::lxmf::initialize_storage_namespace(&root)?;
+        let done = crate::protect::protect(&root, keystore, &mut |bytes| {
+            let _ = sizes.send(bytes);
+        });
+        if let Err(error) = done {
+            tracing::warn!(
+                reason = error.reason(),
+                %error,
+                "the profile is not encrypted; the next start tries again"
+            );
+        }
+        Ok::<_, io::Error>(())
+    });
+    while let Some(bytes) = heard.recv().await {
+        // Not `Adopting`: apps from before this describe that as a move from 1.x.
+        note.phase(
+            ratspeak_ipc::owner::Phase::Starting,
+            Some("encrypt"),
+            Some(bytes),
+        );
+    }
+    work.await
+        .map_err(|_| io::Error::other("the encryption task panicked"))??;
+    Ok(())
+}
+
 /// True when `error` means the profile's database was written by a newer
 /// Ratspeak Core, which this build refuses before writing anything.
 pub fn is_newer_schema(error: &HostError) -> bool {
@@ -611,6 +657,9 @@ impl Host {
     > {
         let data_root = data_root.to_path_buf();
         let offline = options.profile.is_offline();
+        *stage = "key";
+        let keyed = data_root.clone();
+        tokio::task::spawn_blocking(move || crate::protect::check(&keyed)).await??;
         *stage = "schema";
         if options.exact_schema {
             let probe = data_root.clone();
@@ -643,7 +692,18 @@ impl Host {
         {
             Ok(()) => {
                 *stage = "storage";
-                crate::init_core_as(data_root.clone(), bus.clone(), limits, options.profile).await
+                let protected = if offline {
+                    Ok(())
+                } else {
+                    protect(&data_root, options.keystore, note).await
+                };
+                match protected {
+                    Ok(()) => {
+                        crate::init_core_as(data_root.clone(), bus.clone(), limits, options.profile)
+                            .await
+                    }
+                    Err(error) => Err(error),
+                }
             }
             Err(error) => Err(error),
         };

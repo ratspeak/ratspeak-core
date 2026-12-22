@@ -184,6 +184,7 @@ pub fn adopt(network_root: &Path) -> io::Result<bool> {
         let taking = serde_json::to_vec(&staged_entries(&incoming)?).map_err(io::Error::other)?;
         write_durably(&adopting, &taking)?;
     }
+    forget_keys(network_root, &incoming);
     let replaced = incoming.join(REPLACED);
     fs::create_dir_all(&replaced)?;
     for entry in PROFILE_ENTRIES {
@@ -225,6 +226,7 @@ pub fn put_back(network_root: &Path) -> io::Result<()> {
     let Some(taken) = taking(&adopting)? else {
         return Ok(());
     };
+    forget_keys(network_root, &incoming);
     for entry in taken {
         let (live, staged) = (network_root.join(entry), incoming.join(entry));
         if exists(&live)? && !exists(&staged)? {
@@ -242,6 +244,13 @@ pub fn put_back(network_root: &Path) -> io::Result<()> {
     remove_any(&replaced)?;
     fs::remove_file(&adopting)?;
     sync_dir(&incoming)
+}
+
+/// The profiles under these roots are about to change places.
+fn forget_keys(network_root: &Path, incoming: &Path) {
+    for root in [network_root, incoming] {
+        ratspeak_vault::opened::forget(&root.join(".ratspeak"));
+    }
 }
 
 /// The entries a take recorded in `adopting`; `None` without one.
@@ -311,7 +320,7 @@ pub fn summary(root: &Path) -> io::Result<Summary> {
     }
     let schema = crate::db::adoption::stored_schema(root).map_err(io::Error::other)?;
     let connection =
-        Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        crate::db::cipher::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(io::Error::other)?;
     let staged = staged_identities_in(&connection, "main").map_err(io::Error::other)?;
     // A table an older profile lacks counts nothing.
@@ -610,12 +619,7 @@ fn with_staged<T>(
 ) -> Result<T, String> {
     let connection = state.db.get().map_err(|error| error.to_string())?;
     let staged = staged_database(incoming);
-    connection
-        .execute(
-            "ATTACH DATABASE ?1 AS staged",
-            params![staged.to_string_lossy()],
-        )
-        .map_err(|error| error.to_string())?;
+    crate::db::cipher::attach(&connection, &staged, "staged").map_err(|error| error.to_string())?;
     let outcome = job(&connection);
     let _ = connection.execute_batch("DETACH DATABASE staged");
     outcome.map_err(|error| error.to_string())

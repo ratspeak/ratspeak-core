@@ -12,7 +12,7 @@ use ratspeak_host::host::{Host, HostOptions};
 fn production_profile(root: &Path) {
     let dir = root.join(".ratspeak");
     std::fs::create_dir_all(&dir).unwrap();
-    let conn = rusqlite::Connection::open(dir.join("ratspeak.db")).unwrap();
+    let conn = ratspeak_host::db::cipher::open(dir.join("ratspeak.db")).unwrap();
     conn.execute_batch(include_str!(
         "../../ratspeak-db/tests/fixtures/production-1.0.36.sql"
     ))
@@ -70,7 +70,7 @@ fn a_copy_from_a_newer_ratspeak_is_refused_unopened() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join(".ratspeak");
     std::fs::create_dir_all(&dir).unwrap();
-    let conn = rusqlite::Connection::open(dir.join("ratspeak.db")).unwrap();
+    let conn = ratspeak_host::db::cipher::open(dir.join("ratspeak.db")).unwrap();
     conn.execute_batch(
         "CREATE TABLE schema_version (version INTEGER NOT NULL); INSERT INTO schema_version VALUES (9999);",
     )
@@ -88,7 +88,7 @@ fn a_copy_whose_index_misses_rows_is_rebuilt_and_one_with_a_damaged_table_refuse
     production_profile(root.path());
     let db = root.path().join(".ratspeak/ratspeak.db");
     // An index that misses rows: it leaves the schema while rows go in, then comes back.
-    let conn = rusqlite::Connection::open(&db).unwrap();
+    let conn = ratspeak_host::db::cipher::open(&db).unwrap();
     conn.execute_batch("CREATE TABLE torn (a INTEGER); CREATE INDEX torn_a ON torn(a);")
         .unwrap();
     let (sql, page): (String, i64) = conn
@@ -103,7 +103,7 @@ fn a_copy_whose_index_misses_rows_is_rebuilt_and_one_with_a_damaged_table_refuse
     )
     .unwrap();
     drop(conn);
-    let conn = rusqlite::Connection::open(&db).unwrap();
+    let conn = ratspeak_host::db::cipher::open(&db).unwrap();
     conn.execute_batch("INSERT INTO torn VALUES (1), (2), (3);")
         .unwrap();
     conn.execute_batch("PRAGMA writable_schema = ON;").unwrap();
@@ -117,7 +117,7 @@ fn a_copy_whose_index_misses_rows_is_rebuilt_and_one_with_a_damaged_table_refuse
     assert!(handover_check::summarize(root.path(), false).is_ok());
     // The pulled copy is this host's: only its indexes are rebuilt, and it is taken.
     assert!(handover_check::summarize(root.path(), true).is_ok());
-    let conn = rusqlite::Connection::open(&db).unwrap();
+    let conn = ratspeak_host::db::cipher::open(&db).unwrap();
     let check: String = conn
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .unwrap();

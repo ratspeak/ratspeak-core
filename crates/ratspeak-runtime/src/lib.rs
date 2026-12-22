@@ -57,7 +57,7 @@ pub mod stamp_costs;
 pub mod state;
 mod storage_errors;
 pub mod transport_observation;
-pub mod vault;
+pub use ratspeak_vault as vault;
 #[cfg(feature = "lxst-voice")]
 pub mod voice;
 #[cfg(feature = "lxst-voice")]

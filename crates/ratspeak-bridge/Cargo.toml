@@ -18,7 +18,7 @@ httparse = { version = "1.10", default-features = false, features = ["std"] }
 rmpv = { workspace = true }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 serde = { workspace = true }
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2.6"
 # 0.13 needs Rust 1.91; 0.12 covers everything the stack uses.
 smoltcp = { version = "0.12", default-features = false, features = ["alloc", "medium-ip", "proto-ipv6", "socket-tcp"], optional = true }

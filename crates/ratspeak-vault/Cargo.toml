@@ -1,0 +1,51 @@
+[package]
+name = "ratspeak-vault"
+description = "Passcode protection of identities, for the host and the apps' own processes"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# The device's keystore and the profile keys opened with it: for hosts, which
+# open profiles. An app's window does not.
+keystore = ["dep:keyring", "dep:core-foundation", "dep:core-foundation-sys", "dep:security-framework-sys", "dep:jni"]
+
+[dependencies]
+argon2 = "0.5"
+base64 = { workspace = true }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+hex = { workspace = true }
+rns-crypto = { workspace = true }
+rns-identity = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["sync-secret-service", "crypto-rust", "vendored"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+core-foundation = { version = "0.10", optional = true }
+core-foundation-sys = { version = "0.8", optional = true }
+security-framework-sys = { version = "2.17", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.19", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true }

@@ -49,7 +49,8 @@ pub struct OwnerRecord {
 /// Why a host could not open the profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FailureRecord {
-    /// `newer_schema`, `legacy_profile`, `no_space` or `adoption_failed`.
+    /// `newer_schema`, `legacy_profile`, `no_space`, `adoption_failed`,
+    /// `key_lost`, or `keystore_unavailable`.
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<i64>,

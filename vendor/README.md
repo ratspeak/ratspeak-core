@@ -1,4 +1,32 @@
-# Maintained lifecycle patches
+# Vendored crates
+
+## SQLCipher (`libsqlite3-sys-0.40.0`)
+
+`rusqlite`'s native half, replaced so every build links SQLCipher and its
+ciphers come from the Rust crates the network already uses. Upstream's own
+SQLCipher build needs OpenSSL or CommonCrypto.
+
+- From crates.io `libsqlite3-sys` 0.40.0, archive SHA-256
+  `b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215`: the
+  generated bindings, `error.rs`, and the license are its own. `lib.rs` keeps
+  what a bundled build uses, and `build.rs` its compile flags.
+- Ours: `src/provider.rs` (AES-256-CBC, HMAC, PBKDF2, and random bytes as
+  SQLCipher's crypto provider) and `src/sqlcipher_rust.c`, which registers it.
+- SQLCipher itself is not here: crates.io `sqlcipher-src` 420.0.0 (SQLCipher
+  4.20.0, SQLite 3.54.1), pinned exactly, archive SHA-256
+  `fd6b5280ed2593d07b2816ec531821c15c306903bcca224716f1fbcc2bbfedfe`.
+- The features are rusqlite's names, kept empty so its own still resolve.
+
+`ratspeak-db` depends on this copy by path, so a workspace that forgets the
+`[patch.crates-io]` entry fails to build and never links plain SQLite.
+
+To move to a later version: take `sqlcipher-src`'s new pin, the bindings and
+flags of the `libsqlite3-sys` that `rusqlite` asks for, compare SQLCipher's
+`sqlcipher_provider` struct with `sqlcipher_rust.c`, then run this crate's
+tests (published AES, HMAC, and PBKDF2 vectors), `ratspeak-db`'s, and open a
+profile the previous release encrypted.
+
+## Maintained lifecycle patches
 
 These are exact crates.io source archives plus narrowly maintained Android
 Activity/WebView lifetime fixes, one iOS scene fix, and a fail-closed navigation
@@ -19,7 +47,7 @@ then apply each patch with `patch -p1 < <patch-file>` from that directory. Compa
 the reconstructed crate directories against these vendored copies. The Cargo
 registry's generated `.cargo-ok` marker is not source and is not included.
 
-## Why this patch exists
+### Why this patch exists
 
 Ratspeak retains its real Rust session when the last Android UI task is removed;
 reopening must create only the replacement UI. The pinned upstream backend
@@ -94,7 +122,7 @@ dropped. That may retain its original Activity across configuration recreation;
 there is no accumulating collection of old Activity references. Revisit this
 tradeoff when upstream introduces an owned, refreshable raw-handle abstraction.
 
-## Maintenance and release qualification
+### Maintenance and release qualification
 
 Treat upgrades as a backend compatibility change, not an automatic dependency
 refresh. Rebase/remove each patch only after checking upstream lifecycle behavior

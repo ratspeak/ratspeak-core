@@ -38,6 +38,12 @@ impl MemoryPressure {
     }
 }
 
+/// Idle SQLite caches, then the allocator's free pages.
+pub(crate) fn release(pool: &DbPool) {
+    release_sqlite_memory(pool);
+    release_allocator_pages();
+}
+
 /// Empties the page cache of every idle pooled connection; returns how many.
 /// One in use is left alone, and none is opened for this.
 pub(crate) fn release_sqlite_memory(pool: &DbPool) -> usize {

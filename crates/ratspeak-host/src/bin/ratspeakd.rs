@@ -259,6 +259,7 @@ async fn run(
         let options = HostOptions {
             adopt_legacy: adopt,
             exact_schema: mode == Mode::Offline,
+            keystore: ratspeak_host::KeystoreChoice::for_apps(),
             profile: if mode == Mode::Offline {
                 ratspeak_host::profile::Profile::Offline
             } else {

@@ -10,9 +10,11 @@ publish.workspace = true
 [dependencies]
 ratspeak-api = { workspace = true }
 ratspeak-common = { workspace = true }
+ratspeak-vault = { workspace = true, features = ["keystore"] }
 lrgp = { workspace = true }
 
 rusqlite = { workspace = true }
+libsqlite3-sys = { workspace = true }
 r2d2 = { workspace = true }
 r2d2_sqlite = { workspace = true }
 
@@ -25,6 +27,7 @@ rmpv = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 hex = { workspace = true }
+zeroize = { version = "1", features = ["derive"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

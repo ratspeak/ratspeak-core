@@ -179,7 +179,7 @@ async fn step_for(events: &mut Receiver<Incoming>, client_msg_id: &str) -> Value
 }
 
 fn outbox(root: &Path) -> Vec<(String, String)> {
-    let conn = rusqlite::Connection::open_with_flags(
+    let conn = ratspeak_host::db::cipher::open_with_flags(
         root.join(".ratspeak/ratspeak.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
@@ -426,7 +426,7 @@ async fn a_message_written_while_core_is_off_is_delivered_once_it_is_on() {
 }
 
 fn schema(root: &Path, change: i64) {
-    let conn = rusqlite::Connection::open(root.join(".ratspeak/ratspeak.db")).unwrap();
+    let conn = ratspeak_host::db::cipher::open(root.join(".ratspeak/ratspeak.db")).unwrap();
     conn.execute("UPDATE schema_version SET version = version + ?1", [change])
         .unwrap();
 }

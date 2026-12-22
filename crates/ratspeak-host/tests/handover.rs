@@ -181,7 +181,7 @@ fn an_empty_network_takes_the_whole_profile_and_resumes_a_crashed_adoption() {
     let network = tempfile::tempdir().unwrap();
     fake_profile(private.path(), &identity);
     fs::remove_file(private.path().join(".ratspeak/ratspeak.db")).unwrap();
-    rusqlite::Connection::open(private.path().join(".ratspeak/ratspeak.db"))
+    ratspeak_host::db::cipher::open(private.path().join(".ratspeak/ratspeak.db"))
         .unwrap()
         .execute_batch("CREATE TABLE schema_version (version INTEGER); INSERT INTO schema_version VALUES (100000);")
         .unwrap();
@@ -732,7 +732,8 @@ async fn ratspeaks_identities_join_the_networks_and_a_duplicate_merges() {
     // (the network's row wins), a later ticket, and its ratchet keys.
     {
         let connection =
-            rusqlite::Connection::open(later_copy.path().join(".ratspeak/ratspeak.db")).unwrap();
+            ratspeak_host::db::cipher::open(later_copy.path().join(".ratspeak/ratspeak.db"))
+                .unwrap();
         connection
             .execute(
                 "INSERT INTO messages (id, source, destination, content, timestamp, direction, identity_id)
@@ -878,7 +879,7 @@ async fn a_newer_stage_says_to_update_ratspeak_core() {
         .path()
         .join(INCOMING)
         .join(".ratspeak/ratspeak.db");
-    rusqlite::Connection::open(&staged)
+    ratspeak_host::db::cipher::open(&staged)
         .unwrap()
         .execute("UPDATE schema_version SET version = version + 1", [])
         .unwrap();
@@ -1142,7 +1143,7 @@ fn ratspeaks_summary_reads_a_1x_profile_without_writing_and_names_no_keys() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join(".ratspeak");
     fs::create_dir_all(&dir).unwrap();
-    let conn = rusqlite::Connection::open(dir.join("ratspeak.db")).unwrap();
+    let conn = ratspeak_host::db::cipher::open(dir.join("ratspeak.db")).unwrap();
     conn.execute_batch(include_str!(
         "../../ratspeak-db/tests/fixtures/production-1.0.36.sql"
     ))
@@ -1257,7 +1258,8 @@ async fn a_merge_keeps_files_threads_calls_and_queued_sends() {
     let queued = "0a".repeat(32);
     {
         let connection =
-            rusqlite::Connection::open(later_copy.path().join(".ratspeak/ratspeak.db")).unwrap();
+            ratspeak_host::db::cipher::open(later_copy.path().join(".ratspeak/ratspeak.db"))
+                .unwrap();
         for (id, column, name) in [
             ("04", "attachment_stored_name", "doc.bin"),
             ("05", "image_stored_name", "photo.jpg"),

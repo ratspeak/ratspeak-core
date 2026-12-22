@@ -362,7 +362,7 @@ impl DurableInboundStore {
         &self.path
     }
     fn connection(&self) -> Result<Connection, AdmissionDbError> {
-        let conn = Connection::open_with_flags(
+        let conn = crate::cipher::open_with_flags(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;

@@ -118,6 +118,7 @@ pub unsafe extern "C" fn ratspeak_host_ios_start(
     PROCESS.call_once(|| {
         ratspeak_host::process::harden();
         let _ = ratspeak_diagnostics::init("host");
+        ratspeak_vault::on_low_memory(release_memory);
     });
     let Ok(mut running) = RUNNING.lock() else {
         return -1;
@@ -332,6 +333,7 @@ fn run_once(
         adopt_handover: true,
         // Ratspeak Core owns the profile; the Move was the person's choice.
         adopt_legacy: true,
+        keystore: ratspeak_host::KeystoreChoice::for_apps(),
         ..HostOptions::at(Endpoint::Socket(socket_path))
     };
     let limits = HostLimits::phone_extension();
@@ -342,6 +344,13 @@ fn run_once(
             set_phase(Phase::Serving, None);
         }
     })
+}
+
+/// Before a passcode check that does not fit is refused.
+fn release_memory() {
+    if let Some((_, server, _, _)) = serving() {
+        server.release_memory_now();
+    }
 }
 
 fn failed(failure: embedded::Failure) -> Failure {

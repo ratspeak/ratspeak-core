@@ -259,7 +259,11 @@ pub fn init_pool_with(
     let cache_pragma = config
         .cache_kib
         .map(|kib| format!("PRAGMA cache_size=-{kib};"));
+    let key = crate::cipher::key_for(&db_path)?;
     let manager = SqliteConnectionManager::file(&db_path).with_init(move |conn| {
+        if let Some(key) = &key {
+            key.apply(conn)?;
+        }
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
                  PRAGMA foreign_keys=ON;
@@ -441,14 +445,19 @@ pub fn open_untouched(
     } else {
         immutable_uri(&db_path)
     };
+    let key = crate::cipher::key_for(&db_path)?;
     let immutable = uri.and_then(|uri| {
         Connection::open_with_flags(uri, read_only | rusqlite::OpenFlags::SQLITE_OPEN_URI).ok()
     });
-    Ok(Some(match immutable {
+    let conn = match immutable {
         Some(conn) => conn,
         // A path this platform's URIs cannot express is read the plain way.
         None => Connection::open_with_flags(&db_path, read_only)?,
-    }))
+    };
+    if let Some(key) = key {
+        key.apply(&conn)?;
+    }
+    Ok(Some(conn))
 }
 
 /// `path` as an SQLite URI that opens it immutable: read-only, with no locks

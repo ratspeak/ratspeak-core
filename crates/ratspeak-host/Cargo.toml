@@ -48,6 +48,8 @@ serde_json = { workspace = true }
 # Internal crates
 ratspeak-common = { workspace = true }
 ratspeak-db = { workspace = true }
+ratspeak-vault = { workspace = true, features = ["keystore"] }
+thiserror = { workspace = true }
 ratspeak-runtime = { workspace = true }
 rns-crypto = { workspace = true }
 rns-runtime = { workspace = true }

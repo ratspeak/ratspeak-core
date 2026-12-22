@@ -1623,6 +1623,18 @@ pub(crate) fn bounded_plain_identity_from_file(
     Ok(Identity::from_private_key(&key[..])?)
 }
 
+/// Let an identity in use open its profile should the device's keystore lose
+/// the key. One missed is taken at the next start or unlock.
+fn opens_profile(ratspeak_dir: &Path, private_key: &[u8]) {
+    if let Err(error) = crate::vault::opened::admit(ratspeak_dir, private_key) {
+        tracing::warn!(
+            reason = "identity_not_admitted",
+            %error,
+            "the identity cannot open the profile yet"
+        );
+    }
+}
+
 /// Load a passcode-protected software identity from its `identity.enc` vault.
 /// `passcode` is the user's passcode (None when still locked).
 fn load_encrypted_identity(
@@ -2010,6 +2022,7 @@ pub fn clear_identity_storage_namespace(ratspeak_dir: &Path) -> std::io::Result<
     let reset =
         durable_write(&ready, STORAGE_NAMESPACE_RESET_BYTES).map_err(std::io::Error::other)?;
     finish_identity_storage_reset(ratspeak_dir, &witness, &reset)?;
+    crate::vault::profile_key::remove_identities(ratspeak_dir).map_err(std::io::Error::other)?;
     durable_write(&ready, STORAGE_NAMESPACE_BYTES).map_err(std::io::Error::other)?;
     Ok(())
 }
@@ -2583,6 +2596,10 @@ impl LxmfManager {
             prepare_identity_namespace(&ratspeak_dir, &identity_hash, &witness)?;
         }
 
+        if !is_hardware && let Some(private_key) = identity.get_private_key() {
+            opens_profile(&ratspeak_dir, &private_key[..]);
+        }
+
         let id_file = id_dir.join("identity");
         if !id_file.exists()
             && legacy_path.exists()
@@ -2782,6 +2799,9 @@ impl LxmfManager {
         let id_dir = self.data_dir.join("identities").join(&hash_hex);
         initialize_identity_storage_namespace(&self.data_dir, &hash_hex)?;
         identity.to_file(&id_dir.join("identity"))?;
+        if let Some(private_key) = identity.get_private_key() {
+            opens_profile(&self.data_dir, &private_key[..]);
+        }
 
         let display_name = if nickname.is_empty() {
             ratspeak_common::default_display_name(&lxmf_hex)
@@ -2940,6 +2960,7 @@ impl LxmfManager {
             discard(&created);
             return Err(storage(&error));
         }
+        opens_profile(ratspeak_dir, key_bytes);
 
         tracing::info!(identity = %crate::short_id(&hash_hex), "Imported identity");
         Ok((hash_hex, lxmf_hex))
@@ -2966,8 +2987,10 @@ impl LxmfManager {
             std::fs::remove_file(&hub_key)?;
         }
 
+        let ratspeak_dir = data_root.join(".ratspeak");
         let witness = established_storage_namespace(data_root)?;
-        retire_identity_namespace(&data_root.join(".ratspeak"), hash_hex, cascade, &witness)?;
+        retire_identity_namespace(&ratspeak_dir, hash_hex, cascade, &witness)?;
+        crate::vault::profile_key::remove_identity(&ratspeak_dir, hash_hex)?;
         Ok(())
     }
 

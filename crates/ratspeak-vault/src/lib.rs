@@ -3,11 +3,23 @@
 //! Version-one Argon2id + HKDF + token bytes remain unchanged. Every derivation
 //! holds one process-wide job permit, including work detached by async cancellation.
 
-use argon2::{Algorithm, Argon2, Params, Version};
+pub mod backup;
+#[cfg(feature = "keystore")]
+pub mod native;
+#[cfg(feature = "keystore")]
+pub mod opened;
+pub mod profile_key;
+pub mod seal;
+mod stretch;
+
+use argon2::Params;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroizing;
+
+use stretch::Stretch;
+pub use stretch::on_low_memory;
 
 use rns_crypto::{hkdf, random, token};
 use rns_identity::identity::Identity;
@@ -25,7 +37,7 @@ pub const MAX_HEX_IMPORT_BYTES: usize = 2 * MAX_IDENTITY_IMPORT_BYTES;
 pub const MAX_OUTER_WHITESPACE_BYTES: usize = 4096;
 pub const MAX_PASSCODE_BYTES: usize = 1024;
 pub const MAX_SEED_BYTES: usize = 4096;
-pub(crate) const SEED_FILE: &str = "identity.seed";
+pub const SEED_FILE: &str = "identity.seed";
 /// Wrong PINs, counted across restarts, before the identity is erased.
 pub const MAX_PIN_ATTEMPTS: u8 = 10;
 const PIN_ATTEMPTS_FILE: &str = "pin-attempts";
@@ -108,6 +120,9 @@ pub enum VaultError {
     InvalidFormat(String),
     #[error("vault derivation cost is unsupported")]
     UnsupportedCost,
+    /// This process has not the memory to check a passcode now; no try counted.
+    #[error("there is not enough free memory to check the PIN; try again in a moment")]
+    NoRoom,
     #[error("another identity encryption operation is in progress; retry shortly")]
     Busy,
     #[error("incorrect passcode or corrupt vault")]
@@ -340,20 +355,20 @@ fn canonical_info(p: VaultParams, salt: &[u8]) -> Vec<u8> {
     v.extend_from_slice(salt);
     v
 }
+/// The memory for one derivation under `p`, held before anything is counted.
+fn reserve(p: VaultParams) -> Result<Stretch, VaultError> {
+    Stretch::reserve(p.checked()?)
+}
 fn derive_kek(
     passcode: &str,
     salt: &[u8],
     p: VaultParams,
+    memory: Stretch,
 ) -> Result<Zeroizing<[u8; KEK_LEN]>, VaultError> {
     validate_passcode(passcode)?;
-    let params = p.checked()?;
-    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut prk = Zeroizing::new([0u8; PRK_LEN]);
     #[cfg(test)]
     KDF_CALLS.with(|count| count.set(count.get() + 1));
-    argon
-        .hash_password_into(passcode.as_bytes(), salt, prk.as_mut())
-        .map_err(|e| VaultError::Kdf(e.to_string()))?;
+    let prk = memory.run(passcode, salt)?;
     let okm = Zeroizing::new(
         hkdf::hkdf_sha256(KEK_LEN, prk.as_ref(), None, Some(&canonical_info(p, salt)))
             .map_err(|_| VaultError::Hkdf)?,
@@ -371,7 +386,16 @@ impl VaultJob {
     ) -> Result<UnlockedVault, VaultError> {
         validate_passcode(passcode)?;
         let validated = ValidatedVault::new(v)?;
-        let kek = derive_kek(passcode, &validated.salt, validated.params)?;
+        let memory = reserve(validated.params)?;
+        self.open(passcode, validated, memory)
+    }
+    fn open(
+        &self,
+        passcode: &str,
+        validated: ValidatedVault,
+        memory: Stretch,
+    ) -> Result<UnlockedVault, VaultError> {
+        let kek = derive_kek(passcode, &validated.salt, validated.params, memory)?;
         let pt = Zeroizing::new(
             token::decrypt(&validated.token, kek.as_ref()).map_err(|_| VaultError::Auth)?,
         );
@@ -405,9 +429,10 @@ impl VaultJob {
         if used >= MAX_PIN_ATTEMPTS {
             return Err(VaultError::PinAttemptsExhausted);
         }
-        let vault = read_vault(&id_dir.join("identity.enc"))?;
+        let vault = ValidatedVault::new(&read_vault(&id_dir.join("identity.enc"))?)?;
+        let memory = reserve(vault.params)?;
         write_pin_attempts(&counter, used + 1)?;
-        match self.decrypt_identity(passcode, &vault) {
+        match self.open(passcode, vault, memory) {
             Ok(unlocked) => {
                 if write_pin_attempts(&counter, 0).is_err() {
                     tracing::warn!(
@@ -435,15 +460,23 @@ impl VaultJob {
         key: &[u8; 64],
         mnemonic: Option<&str>,
     ) -> Result<EncryptedVault, VaultError> {
+        self.seal(passcode, key, mnemonic, VaultParams::recommended())
+    }
+    pub(crate) fn seal(
+        &self,
+        passcode: &str,
+        key: &[u8; 64],
+        mnemonic: Option<&str>,
+        p: VaultParams,
+    ) -> Result<EncryptedVault, VaultError> {
         validate_passcode(passcode)?;
         if mnemonic.is_some_and(|m| m.len() > 4031) {
             return Err(VaultError::InvalidFormat(
                 "mnemonic exceeds vault token limit".into(),
             ));
         }
-        let p = VaultParams::recommended();
         let salt = random::random_16();
-        let kek = derive_kek(passcode, &salt, p)?;
+        let kek = derive_kek(passcode, &salt, p, reserve(p)?)?;
         let blob = token::encrypt(key, kek.as_ref())
             .map_err(|_| VaultError::InvalidFormat("identity encryption".into()))?;
         let mnemonic_token = mnemonic
@@ -827,7 +860,7 @@ pub fn has_stored_mnemonic(id_dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     // Cheap params so tests run fast (real defaults are memory-hard).
     fn fast() -> VaultParams {
@@ -842,14 +875,14 @@ mod tests {
         encrypt_with_mnemonic(passcode, key, None, p)
     }
 
-    fn encrypt_with_mnemonic(
+    pub(crate) fn encrypt_with_mnemonic(
         passcode: &str,
         key: &[u8; 64],
         mnemonic: Option<&str>,
         p: VaultParams,
     ) -> EncryptedVault {
         let salt = random::random_16();
-        let kek = derive_kek(passcode, &salt, p).unwrap();
+        let kek = derive_kek(passcode, &salt, p, reserve(p).unwrap()).unwrap();
         let blob = token::encrypt(key, kek.as_ref()).unwrap();
         let mnemonic_token =
             mnemonic.map(|m| hex::encode(token::encrypt(m.as_bytes(), kek.as_ref()).unwrap()));

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 fn production_profile(root: &Path) {
     let dir = root.join(".ratspeak");
     std::fs::create_dir_all(&dir).unwrap();
-    let conn = rusqlite::Connection::open(dir.join("ratspeak.db")).unwrap();
+    let conn = ratspeak_host::db::cipher::open(dir.join("ratspeak.db")).unwrap();
     conn.execute_batch(include_str!(
         "../../ratspeak-db/tests/fixtures/production-1.0.36.sql"
     ))
@@ -94,7 +94,19 @@ async fn a_1x_profile_is_adopted_only_with_consent_and_said_once() {
     assert_eq!(info["adoption"]["state"], "done");
     assert_eq!(info["adoption"]["from_schema"], 46);
     assert_eq!(info["adoption"]["notice"], true);
-    assert!(info["adoption"]["copy_until"].as_u64().is_some());
+    // The profile is encrypted now, so the plain copy of it is gone.
+    assert!(info["adoption"]["copy_until"].is_null());
+    assert!(
+        !root
+            .path()
+            .join(".ratspeak")
+            .join(ratspeak_host::db::adoption::COPY_DIR)
+            .exists()
+    );
+    assert_eq!(
+        ratspeak_host::db::cipher::is_encrypted(&db).unwrap(),
+        Some(true)
+    );
 
     // The messenger marks the notice seen, for every app.
     json(&messenger, "api_adoption_notice_seen", json!({})).await;
@@ -217,8 +229,8 @@ async fn a_held_profile_is_never_adopted() {
     );
 }
 
-/// A PIN-protected identity needs no PIN to update: its vault is saved and
-/// kept as it is, and the identity waits locked for its PIN.
+/// A PIN-protected identity needs no PIN to update: its vault is kept
+/// as it is, and the identity waits locked for its PIN.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pin_identity_is_adopted_without_its_pin() {
     let root = tempfile::tempdir().unwrap();
@@ -236,11 +248,6 @@ async fn a_pin_identity_is_adopted_without_its_pin() {
         Phase::Serving
     );
     assert_eq!(std::fs::read(identity.join("identity.enc")).unwrap(), vault);
-    let saved = root.path().join(format!(
-        ".ratspeak/{}/identities/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/identity.enc",
-        ratspeak_host::db::adoption::COPY_DIR
-    ));
-    assert_eq!(std::fs::read(saved).unwrap(), vault);
     let (client, _events) = HostClient::connect(host.endpoint(), ClientKind::NetworkApp, "test")
         .await
         .unwrap();

@@ -74,7 +74,7 @@ async fn the_diagnostic_log_is_the_users_choice_and_resumes_with_the_host() {
     );
 
     // A choice the host cannot save does not take effect.
-    rusqlite::Connection::open(root.path().join(".ratspeak").join("ratspeak.db"))
+    ratspeak_host::db::cipher::open(root.path().join(".ratspeak").join("ratspeak.db"))
         .unwrap()
         .execute_batch(
             "CREATE TRIGGER refuse_diagnostic_log BEFORE INSERT ON settings \

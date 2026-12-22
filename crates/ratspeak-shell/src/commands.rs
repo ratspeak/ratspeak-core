@@ -27,7 +27,10 @@ pub async fn host_call(
             json!({ "foreground": foreground }).to_string(),
         ));
     }
-    let reply = shell.link.call(&name, args.unwrap_or(Value::Null)).await;
+    let args = args.unwrap_or(Value::Null);
+    #[cfg(target_os = "ios")]
+    let args = crate::ios_backup::fit(&name, args).await?;
+    let reply = shell.link.call(&name, args).await;
     log_call(&name, reply.as_ref().err().map(|error| error.code.as_str()));
     match reply? {
         CallReply::Json(value) => serde_json::to_string(&value)

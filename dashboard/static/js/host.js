@@ -92,7 +92,7 @@ function hostStatusModel(state, pendingAction, appVersion) {
         return { tone: 'warning', meta: 'Ratspeak 1.1 is still open', actions: [], locked: false };
     }
     if (state.blocked === 'adopting') {
-        return { tone: 'progress', meta: 'Updating your data…', actions: [], locked: false };
+        return { tone: 'progress', meta: hostEncrypting(state) ? 'Encrypting your data…' : 'Updating your data…', actions: [], locked: false };
     }
     if (state.blocked === 'moving') {
         return { tone: 'progress', meta: 'Moving your data…', actions: [], locked: false };
@@ -152,6 +152,14 @@ function hostEmptyStateModel(state) {
             action: state.can_quit_old ? 'quit_old' : '',
             label: state.can_quit_old ? 'Quit Ratspeak 1.1' : '',
             busy: true
+        };
+    }
+    if (hostEncrypting(state)) {
+        return {
+            title: 'Encrypting your data',
+            description: 'This happens once and takes a moment.',
+            action: '',
+            label: ''
         };
     }
     if (state.blocked === 'adopting') {
@@ -275,6 +283,10 @@ function hostSize(bytes) {
 }
 
 // The one-time update's three steps, done up to the current one.
+function hostEncrypting(state) {
+    return state.blocked === 'adopting' && !!state.adopting && state.adopting.stage === 'encrypt';
+}
+
 function hostAdoptionSteps(adopting) {
     var at = HOST_ADOPT_STAGES.indexOf(adopting ? adopting.stage : 'copy');
     if (at < 0) at = 0;

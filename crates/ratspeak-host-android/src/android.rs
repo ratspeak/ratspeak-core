@@ -94,6 +94,9 @@ pub extern "system" fn JNI_OnLoad(vm: jni::JavaVM, _reserved: *mut std::ffi::c_v
     if let Ok(vm) = unsafe { jni::JavaVM::from_raw(vm.get_java_vm_pointer()) } {
         rns_interface::android_usb::init_vm(vm);
     }
+    if let Ok(vm) = unsafe { jni::JavaVM::from_raw(vm.get_java_vm_pointer()) } {
+        ratspeak_host::vault::native::set_java_vm(vm);
+    }
     jni::sys::JNI_VERSION_1_6
 }
 
@@ -401,6 +404,7 @@ fn run_host(data_root: PathBuf, version: String, stopped: oneshot::Receiver<()>,
             // Ratspeak Core owns the profile, and the hand-over is the person's choice.
             HostOptions {
                 adopt_legacy: true,
+                keystore: ratspeak_host::KeystoreChoice::for_apps(),
                 ..endpoint
             }
         };

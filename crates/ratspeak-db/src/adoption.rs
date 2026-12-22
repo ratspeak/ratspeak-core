@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
+use crate::cipher;
 use crate::db::{self, KeptCounts};
 
 /// The first Ratspeak 2 schema. Anything below it is 1.x data.
@@ -122,7 +123,7 @@ pub fn legacy_schema(
     if !db_path(data_root).try_exists()? {
         return Ok(None);
     }
-    let conn = Connection::open_with_flags(db_path(data_root), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let conn = cipher::open_with_flags(db_path(data_root), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     Ok(db::stored_version(&conn)?.filter(|version| *version < FIRST_2X_SCHEMA))
 }
 
@@ -229,7 +230,7 @@ pub fn space_needed(data_root: &Path) -> io::Result<u64> {
 }
 
 fn open_profile_db(data_root: &Path) -> rusqlite::Result<Connection> {
-    let conn = Connection::open(db_path(data_root))?;
+    let conn = cipher::open(db_path(data_root))?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA foreign_keys=ON;
@@ -239,7 +240,7 @@ fn open_profile_db(data_root: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     std::fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
@@ -249,7 +250,7 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 
 /// Windows flushes only through a handle that may write; elsewhere a copied
 /// key may be read-only.
-fn sync_file(path: &Path) -> io::Result<()> {
+pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     let file = std::fs::OpenOptions::new().write(true).open(path)?;
     #[cfg(not(windows))]
@@ -403,7 +404,7 @@ fn restore_copy(data_root: &Path) -> io::Result<()> {
 
 /// The adopted database reads back at the 2.x schema, whole.
 fn read_back(data_root: &Path, counts: KeptCounts) -> Result<(), String> {
-    let conn = Connection::open_with_flags(db_path(data_root), OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let conn = cipher::open_with_flags(db_path(data_root), OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| error.to_string())?;
     let version = db::stored_version(&conn).map_err(|error| error.to_string())?;
     if version.is_none_or(|version| version < FIRST_2X_SCHEMA) {
@@ -534,6 +535,24 @@ pub fn settle(data_root: &Path) -> io::Result<Option<AdoptionRecord>> {
         write_record(data_root, record)?;
     }
     Ok(current)
+}
+
+/// Remove the 1.x copy before its time: the profile is encrypted, and the
+/// copy is not.
+pub fn remove_copy(data_root: &Path) -> io::Result<()> {
+    let dir = app_dir(data_root);
+    remove_dir_if_present(&dir.join(PARTIAL_COPY_DIR))?;
+    if !dir.join(COPY_DIR).try_exists()? {
+        return Ok(());
+    }
+    // Settled first: the record of a 1.x profile a crash lost is read from it.
+    settle(data_root)?;
+    remove_dir_if_present(&dir.join(COPY_DIR))?;
+    if let Some(mut record) = record(data_root) {
+        record.copy = None;
+        write_record(data_root, &record)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

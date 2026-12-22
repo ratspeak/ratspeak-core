@@ -26,6 +26,7 @@ pub mod offline;
 mod orphan_call;
 pub mod process;
 pub mod profile_move;
+pub mod protect;
 pub mod registry;
 pub mod server;
 mod state_handle;
@@ -37,6 +38,8 @@ pub use dispatch::{Binary, Reply, dispatch};
 pub use host::{ClientTrust, HostOptions};
 pub use limits::HostLimits;
 pub use memory::MemoryPressure;
+pub use ratspeak_vault as vault;
+pub use ratspeak_vault::opened::KeystoreChoice;
 pub use state_handle::State;
 
 // Re-export runtime modules so internal `crate::*` paths in commands keep

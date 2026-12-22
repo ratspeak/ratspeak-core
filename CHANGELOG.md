@@ -5,6 +5,14 @@ changes that materially affect how an artifact is reproduced.
 
 ## [Unreleased]
 
+### Added
+
+- Messages, contacts, and the rest of your database are encrypted on this device. Data you already have is encrypted once, the first time this version starts.
+
+### Build and compatibility
+
+- SQLCipher, with ciphers from the Rust crates the network already uses, replaces SQLite. Earlier versions can't open a profile this one has encrypted.
+
 ## [1.0.2]
 
 ### Added

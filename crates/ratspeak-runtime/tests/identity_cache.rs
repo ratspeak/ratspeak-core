@@ -70,7 +70,7 @@ fn wait_until(mut done: impl FnMut() -> bool) {
 /// active identity while the write waits for it.
 fn read_while_write_waits(fixture: &Fixture, write: impl FnOnce(DbPool) + Send + 'static) {
     assert_eq!(active_identity_id(&fixture.state), A);
-    let blocker = rusqlite::Connection::open(&fixture.db_path).unwrap();
+    let blocker = ratspeak_runtime::db::cipher::open(&fixture.db_path).unwrap();
     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
     let pool = fixture.state.db.clone();
     let writer = std::thread::spawn(move || write(pool));

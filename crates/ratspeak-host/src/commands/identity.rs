@@ -32,9 +32,9 @@ use zeroize::Zeroizing;
 
 use ratspeak_common::LXMF_DELIVERY_APP_NAME as LXMF_APP_NAME;
 use ratspeak_runtime::activity::ActivityRecorderError;
+use ratspeak_runtime::vault::backup::IDENTITY_BACKUP_FORMAT;
 use ratspeak_runtime::vault::{self, VaultJob};
 
-const IDENTITY_BACKUP_FORMAT: &str = "ratspeak.identity.v2";
 const LEGACY_IDENTITY_BACKUP_FORMAT: &str = "ratspeak.identity.v1";
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 

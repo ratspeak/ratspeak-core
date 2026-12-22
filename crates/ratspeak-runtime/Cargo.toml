@@ -37,6 +37,7 @@ ratspeak-api = { workspace = true }
 ratspeak-bridge-runtime = { workspace = true }
 ratspeak-common = { workspace = true }
 ratspeak-db = { workspace = true }
+ratspeak-vault = { workspace = true, features = ["keystore"] }
 
 # Direct rusqlite use (params! macros, custom queries) inside runtime.
 rusqlite = { workspace = true }
@@ -79,8 +80,6 @@ hex = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
 url = "2"
 image = { workspace = true }
-# Passcode at-rest encryption of software identities.
-argon2 = "0.5"
 zeroize = "1"
 
 # Optional interface backends

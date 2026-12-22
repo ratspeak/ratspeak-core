@@ -313,7 +313,8 @@ alone, outside the event stream (`seq` 0, never replayed):
 - `<data root>/.ratspeak-host.lock`: the owner lock. Every host holds it, and
   so does Ratspeak 1.0.35 and later, so a profile never has two writers.
 - `.ratspeak-host.owner`: `{app, version, pid, phase}` written right after the
-  lock is taken and removed when the host stops; `phase` is `starting`,
+  lock is taken and removed when the host stops; `phase` is `starting` (with
+  `stage` `encrypt` and the database's `bytes` while it encrypts a plain one),
   `adopting` (with `stage`: `copy`, `update`, `check`, and the database's
   `bytes`), `serving` or `offline` (the offline host, which a full host may
   displace). A held lock with no live record is Ratspeak 1.x.
@@ -325,11 +326,18 @@ alone, outside the event stream (`seq` 0, never replayed):
 - `.ratspeak-host.failure`: `{reason, schema?, short_by?, detail?}`, left by a
   host that could not open the profile and cleared by the next start:
   `newer_schema` (exit 4), `legacy_profile` (exit 5), `no_space` or
-  `adoption_failed` (exit 6; `short_by` is the free space still needed).
+  `adoption_failed` (exit 6; `short_by` is the free space still needed),
+  `key_lost` (this device's keystore has no key for an encrypted profile), or
+  `keystore_unavailable` (it did not answer; a later start may work).
+- `.ratspeak/profile.key` (and `.copy`): the key the profile is encrypted
+  under, wrapped by a secret in the device's keystore and by each software
+  identity's key. A host with no keystore keeps the secret in
+  `.ratspeak/device.key`, and copying the folder then copies the key. Without
+  them an encrypted profile cannot be read; back them up with it.
 - A profile below schema 100 is Ratspeak 1.x data. `ratspeakd --adopt` (Ratspeak
   Core's own launches, or a terminal app after the person agreed) adopts it
   once: free space checked, a verified copy in `.ratspeak/backups/before-2/`
-  (kept 7 days), one transaction, `.ratspeak/adoption.json`. Without `--adopt`
+  (removed once the profile is encrypted, else kept 7 days), one transaction, `.ratspeak/adoption.json`. Without `--adopt`
   it exits 5 and changes nothing. Under `--supervised` exits 4 to 6 end with
   success, so no supervisor restarts a host that cannot help.
 - `host_info` adds `core_version`, `schema` and `adoption`: `{"state": "none"}`

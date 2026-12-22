@@ -1,0 +1,249 @@
+//! The profile keys this process holds open. A key opens from its file the
+//! first time something needs it, so a stopped profile's readers, a staged
+//! one's, and the host's all find it the same way.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use rns_identity::identity::Identity;
+
+use crate::native::NativeKeystore;
+use crate::profile_key::{self, FileKeystore, Keystore, ProfileKey, ProfileKeyError};
+
+/// Where a new profile's device secret goes. Opening needs no choice: the
+/// key file names its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeystoreChoice {
+    /// The device's keystore, for the apps.
+    Native,
+    /// A private file in the profile, for a host that has none to use.
+    #[default]
+    File,
+}
+
+impl KeystoreChoice {
+    /// The apps' own: the device's keystore, or a file for a debug build,
+    /// whose signature changes with every compile.
+    pub fn for_apps() -> Self {
+        if cfg!(debug_assertions) {
+            Self::File
+        } else {
+            Self::Native
+        }
+    }
+}
+
+fn held() -> std::sync::MutexGuard<'static, HashMap<PathBuf, ProfileKey>> {
+    static HELD: OnceLock<Mutex<HashMap<PathBuf, ProfileKey>>> = OnceLock::new();
+    HELD.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The key of the profile in `app_dir` (its `.ratspeak`); `None` for one that
+/// has none.
+pub fn key(app_dir: &Path) -> Result<Option<ProfileKey>, ProfileKeyError> {
+    let dir = match app_dir.canonicalize() {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if let Some(key) = held().get(&dir) {
+        return Ok(Some(key.clone()));
+    }
+    let file = FileKeystore::beside(&dir);
+    let opened = profile_key::open(&dir, &[&NativeKeystore, &file])?;
+    if let Some(key) = &opened {
+        held().insert(dir, key.clone());
+    }
+    Ok(opened)
+}
+
+/// Make the profile in `app_dir` its key, or open the one it has.
+pub fn key_or_new(app_dir: &Path, keystore: KeystoreChoice) -> Result<ProfileKey, ProfileKeyError> {
+    if let Some(key) = key(app_dir)? {
+        return Ok(key);
+    }
+    let dir = app_dir.canonicalize()?;
+    let key = with_store(&dir, keystore, |store| profile_key::create(&dir, store))?;
+    held().insert(dir, key.clone());
+    Ok(key)
+}
+
+/// Open the profile in `app_dir` with the private key of its identity `hash`,
+/// and let this device open it from now on.
+pub fn recover(
+    app_dir: &Path,
+    hash: &str,
+    private_key: &[u8],
+    keystore: KeystoreChoice,
+) -> Result<ProfileKey, ProfileKeyError> {
+    let dir = app_dir.canonicalize()?;
+    let key = with_store(&dir, keystore, |store| {
+        profile_key::recover(&dir, hash, private_key, store)
+    })?;
+    held().insert(dir, key.clone());
+    Ok(key)
+}
+
+/// Let a software identity open the profile it belongs to, if that has a key.
+pub fn admit(app_dir: &Path, private_key: &[u8]) -> Result<(), ProfileKeyError> {
+    let Some(key) = key(app_dir)? else {
+        return Ok(());
+    };
+    let hash = Identity::from_private_key(private_key)
+        .map_err(|_| ProfileKeyError::WrongKey)?
+        .hash;
+    profile_key::add_identity(app_dir, &key, &hex::encode(hash), private_key)
+}
+
+/// [`admit`] every identity whose key can be read now. One under a PIN joins
+/// when it is unlocked.
+pub fn admit_readable(app_dir: &Path) -> Result<(), ProfileKeyError> {
+    let entries = match std::fs::read_dir(app_dir.join("identities")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let file = entry?.path().join("identity");
+        if !file.is_file() {
+            continue;
+        }
+        let Ok(private_key) = crate::read_plain_identity_key(&file) else {
+            tracing::warn!(
+                reason = "identity_unreadable",
+                "an identity's key did not read"
+            );
+            continue;
+        };
+        match admit(app_dir, &private_key[..]) {
+            Err(ProfileKeyError::WrongKey) => {
+                tracing::warn!(reason = "identity_invalid", "an identity's key is not one");
+            }
+            done => done?,
+        }
+    }
+    Ok(())
+}
+
+fn with_store<T>(
+    dir: &Path,
+    choice: KeystoreChoice,
+    run: impl Fn(&dyn Keystore) -> Result<T, ProfileKeyError>,
+) -> Result<T, ProfileKeyError> {
+    let file = FileKeystore::beside(dir);
+    if choice == KeystoreChoice::File {
+        return run(&file);
+    }
+    match run(&NativeKeystore) {
+        // A Linux computer may have no keyring, or none before anyone signs in.
+        Err(ProfileKeyError::KeystoreUnavailable(why)) if cfg!(target_os = "linux") => {
+            tracing::warn!(
+                reason = "no_keyring",
+                %why,
+                "keeping the profile's device key in a file beside it"
+            );
+            run(&file)
+        }
+        done => done,
+    }
+}
+
+/// Forget the key of the profile in `app_dir`: before another profile takes
+/// its place. Databases already open keep working.
+pub fn forget(app_dir: &Path) {
+    if let Ok(dir) = app_dir.canonicalize() {
+        held().remove(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_opens_once_made_and_again_after_it_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(key(dir.path()).unwrap().is_none());
+        assert!(key(&dir.path().join("nowhere")).unwrap().is_none());
+        let made = key_or_new(dir.path(), KeystoreChoice::File).unwrap();
+        for _ in 0..2 {
+            let opened = key(dir.path()).unwrap().unwrap();
+            assert_eq!(opened.database(), made.database());
+            forget(dir.path());
+        }
+        let again = key_or_new(dir.path(), KeystoreChoice::File).unwrap();
+        assert_eq!(again.database(), made.database());
+    }
+
+    #[test]
+    fn another_profile_in_its_place_opens_with_its_own_key() {
+        let root = tempfile::tempdir().unwrap();
+        let (live, staged) = (root.path().join("live"), root.path().join("staged"));
+        for dir in [&live, &staged] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        key_or_new(&live, KeystoreChoice::File).unwrap();
+        let theirs = key_or_new(&staged, KeystoreChoice::File).unwrap();
+        forget(&live);
+        forget(&staged);
+        std::fs::remove_dir_all(&live).unwrap();
+        std::fs::rename(&staged, &live).unwrap();
+        assert_eq!(key(&live).unwrap().unwrap().database(), theirs.database());
+    }
+
+    #[test]
+    fn an_identity_opens_the_profile_when_its_device_key_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = key_or_new(dir.path(), KeystoreChoice::File).unwrap();
+        let identity = Identity::new();
+        let hash = hex::encode(identity.hash);
+        let private_key = identity.get_private_key().unwrap();
+        let home = dir.path().join("identities").join(&hash);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("identity"), &private_key[..]).unwrap();
+        // One that cannot be read does not stop the rest.
+        let broken = dir.path().join("identities/broken");
+        std::fs::create_dir(&broken).unwrap();
+        std::fs::write(broken.join("identity"), b"short").unwrap();
+        admit_readable(dir.path()).unwrap();
+        assert_eq!(
+            profile_key::identities(dir.path()).unwrap(),
+            std::slice::from_ref(&hash)
+        );
+
+        std::fs::remove_file(dir.path().join("device.key")).unwrap();
+        forget(dir.path());
+        assert!(matches!(
+            key(dir.path()),
+            Err(ProfileKeyError::NotOnThisDevice)
+        ));
+        let found = recover(dir.path(), &hash, &private_key[..], KeystoreChoice::File).unwrap();
+        assert_eq!(found.database(), made.database());
+        forget(dir.path());
+        assert_eq!(
+            key(dir.path()).unwrap().unwrap().database(),
+            made.database()
+        );
+
+        profile_key::remove_identities(dir.path()).unwrap();
+        assert!(profile_key::identities(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    #[ignore = "uses this computer's own keystore, and removes what it adds"]
+    fn the_devices_keystore_keeps_a_profiles_secret() {
+        let profile = format!("test-{}", uuid::Uuid::new_v4().simple());
+        assert!(NativeKeystore.read(&profile).is_err());
+        NativeKeystore.write(&profile, &[7; 32]).unwrap();
+        let read = NativeKeystore.read(&profile);
+        NativeKeystore.delete(&profile).unwrap();
+        assert_eq!(*read.unwrap(), [7; 32]);
+        assert!(matches!(
+            NativeKeystore.read(&profile),
+            Err(profile_key::KeystoreError::Missing)
+        ));
+    }
+}

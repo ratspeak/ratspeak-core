@@ -5,7 +5,6 @@
 
 use std::path::Path;
 
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{self, adoption};
@@ -75,7 +74,7 @@ pub fn summarize(root: &Path, integrity: bool) -> Result<Summary, CheckError> {
         Err(error) => return Err(CheckError::Damaged(error.to_string())),
     }
     let damaged = |error: &dyn std::fmt::Display| CheckError::Damaged(error.to_string());
-    let conn = Connection::open(&path).map_err(|error| damaged(&error))?;
+    let conn = db::cipher::open(&path).map_err(|error| damaged(&error))?;
     conn.busy_timeout(std::time::Duration::from_secs(30))
         .map_err(|error| damaged(&error))?;
     // The copy is this host's own: an index 1.x never checked is rebuilt in it.
@@ -172,7 +171,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join(".ratspeak")).unwrap();
         let path = root.path().join(".ratspeak/ratspeak.db");
-        let conn = Connection::open(&path).unwrap();
+        let conn = crate::db::cipher::open(&path).unwrap();
         conn.execute_batch(
             "CREATE TABLE messages (id TEXT, timestamp REAL);
              INSERT INTO messages VALUES ('a', 1), ('b', 2), ('c', 3);
@@ -190,7 +189,7 @@ mod tests {
             "read through the damaged index"
         );
         assert_eq!(summarize(root.path(), true).unwrap().messages, 3);
-        assert!(db::db::integrity_ok(&Connection::open(&path).unwrap()).unwrap());
+        assert!(db::db::integrity_ok(&crate::db::cipher::open(&path).unwrap()).unwrap());
     }
 
     #[test]

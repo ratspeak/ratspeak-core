@@ -291,10 +291,14 @@ impl Server {
             self.state.handle_attachment_memory_pressure(true);
         }
         let pool = self.state.db.clone();
-        self.runtime.spawn_blocking(move || {
-            crate::memory::release_sqlite_memory(&pool);
-            crate::memory::release_allocator_pages();
-        });
+        self.runtime
+            .spawn_blocking(move || crate::memory::release(&pool));
+    }
+
+    /// Give back free pages and idle caches before returning; blocks, so
+    /// never on a runtime worker.
+    pub fn release_memory_now(&self) {
+        crate::memory::release(&self.state.db);
     }
 
     /// Serve a connection whose trust was settled where it came from, such as
