@@ -19,7 +19,6 @@ const RESTART_ONLY: &str = "restart";
 const ENDED_SETTING: &str = "app_passcode_ended";
 const KEYS_SETTING: &str = "app_lock_keys";
 const TYPED_AT_SETTING: &str = "app_passcode_typed_at";
-const TYPED_ONLY_SETTING: &str = "app_lock_typed_only";
 /// The device's uptime when the app was last seen, in seconds; empty while a
 /// window is on screen. A host may stop with its window, as on an iPhone.
 const SEEN_SETTING: &str = "app_lock_seen";
@@ -150,10 +149,7 @@ impl AppState {
             && left == Left::Typed
             && opened::key(app_dir).is_ok()
             && opened::set_left(app_dir, Left::Open).is_ok();
-        let locked = passcode
-            && !typed
-            && (left != Left::Open
-                || db::get_setting(&self.db, TYPED_ONLY_SETTING).as_deref() == Some("1"));
+        let locked = passcode && !typed && left != Left::Open;
         let away = db::get_setting(&self.db, SEEN_SETTING)
             .and_then(|secs| secs.parse::<u64>().ok())
             .map(|secs| boot::uptime().saturating_sub(Duration::from_secs(secs)));
@@ -258,11 +254,8 @@ impl AppState {
         }
     }
 
-    /// Lock now, and until the passcode is typed; nothing without one.
+    /// Lock now; nothing without a passcode.
     pub fn lock_app(&self) {
-        if self.app_has_passcode() {
-            self.keep(TYPED_ONLY_SETTING, "1");
-        }
         {
             let mut inner = self.app_lock.inner();
             if !inner.passcode || inner.locked {
@@ -280,7 +273,6 @@ impl AppState {
         } else {
             self.keep(KEYS_SETTING, "");
         }
-        self.keep(TYPED_ONLY_SETTING, "");
         self.app_lock_opened(passcode);
     }
 
@@ -357,11 +349,16 @@ impl AppState {
     }
 
     pub fn set_app_lock_biometrics(&self, on: bool) {
-        if !on {
-            self.keep(KEYS_SETTING, "");
-        } else if !self.app_lock_biometrics() {
-            self.keep(KEYS_SETTING, "[]");
+        if on == self.app_lock_biometrics() {
+            return;
         }
+        self.keep(KEYS_SETTING, if on { "[]" } else { "" });
+        // The other app, if it is open, has a key of its own to add.
+        let (passcode, locked) = {
+            let inner = self.app_lock.inner();
+            (inner.passcode, inner.locked)
+        };
+        self.emit::<events::AppLockChanged>(&AppLockChanged { passcode, locked });
     }
 
     /// False while a face or finger may not open the lock.
@@ -383,7 +380,6 @@ impl AppState {
             .and_then(|secs| secs.parse::<u64>().ok())
             .unwrap_or(0);
         self.app_lock_keys().is_some_and(|keys| !keys.is_empty())
-            && db::get_setting(&self.db, TYPED_ONLY_SETTING).as_deref() != Some("1")
             && typed_recently(typed_at, unix_secs())
     }
 

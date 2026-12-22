@@ -1,6 +1,6 @@
 //! Face ID, Touch ID, and fingerprints: proof for the app's lock. Each app
-//! has its own signing key in the device's secure hardware, which uses it only
-//! for a face or finger enrolled when it was made. The host checks what it
+//! has a signing key in the device's secure hardware, one for both on an
+//! iPhone, which uses it only for a face or finger enrolled when it was made. The host checks what it
 //! signs, so a page that claims a match opens nothing.
 
 use base64::Engine as _;
@@ -349,8 +349,9 @@ mod platform {
         }
         match answered.recv_timeout(PROMPT_LASTS) {
             Ok((true, _)) => Ok(()),
-            // LAError: userCancel, userFallback, systemCancel, appCancel.
-            Ok((false, -2 | -3 | -4 | -9)) => Err(Refusal::Cancelled),
+            // LAError: userCancel, userFallback, systemCancel, appCancel,
+            // notInteractive.
+            Ok((false, -2 | -3 | -4 | -9 | -1004)) => Err(Refusal::Cancelled),
             answer => {
                 tracing::warn!(reason = "biometry_prompt", ?answer, "no match");
                 Err(Refusal::Unavailable)
@@ -367,12 +368,15 @@ mod platform {
             objc2::Encoding::Pointer(&objc2::Encoding::Struct("__SecAccessControl", &[]));
     }
 
-    /// iPhone: the key stays in this app's keychain.
+    /// iPhone: one key in the keychain both apps share, so turning it on in
+    /// one is enough.
     #[cfg(target_os = "ios")]
     mod kept {
+        use core_foundation::bundle::CFBundle;
         use security_framework_sys::base::errSecSuccess;
         use security_framework_sys::item::{
-            kSecClass, kSecClassKey, kSecReturnRef, kSecUseAuthenticationContext,
+            kSecAttrAccessGroup, kSecClass, kSecClassKey, kSecReturnRef,
+            kSecUseAuthenticationContext,
         };
         use security_framework_sys::keychain_item::{SecItemCopyMatching, SecItemDelete};
 
@@ -388,8 +392,21 @@ mod platform {
 
         pub fn name() -> Vec<(CFString, CFType)> {
             // SAFETY: a framework constant.
-            let tag = constant(unsafe { kSecAttrApplicationTag });
-            vec![(tag, CFData::from_buffer(TAG).as_CFType())]
+            let (tag, group) = unsafe {
+                (
+                    constant(kSecAttrApplicationTag),
+                    constant(kSecAttrAccessGroup),
+                )
+            };
+            let mut name = vec![(tag, CFData::from_buffer(TAG).as_CFType())];
+            // The App Group's identifier is a keychain access group too.
+            if let Some(shared) = CFBundle::main_bundle()
+                .info_dictionary()
+                .find(CFString::from_static_string(crate::ios_group::INFO_KEY))
+            {
+                name.push((group, (*shared).clone()));
+            }
+            name
         }
 
         fn query() -> Vec<(CFString, CFType)> {
@@ -405,8 +422,13 @@ mod platform {
             query
         }
 
-        pub fn keep(_: &AppHandle, _: &Key) -> Option<()> {
-            Some(())
+        /// Kept as it was made; found again, or the lock would never offer it.
+        pub fn keep(app: &AppHandle, _: &Key) -> Option<()> {
+            let found = load(app, &context()).is_some();
+            if !found {
+                tracing::warn!(reason = "biometry_key", "the key made is not found");
+            }
+            found.then_some(())
         }
 
         pub fn load(_: &AppHandle, context: &Retained<AnyObject>) -> Option<Key> {

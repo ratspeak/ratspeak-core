@@ -153,7 +153,7 @@ async fn only_a_restarted_device_asks_again() {
     drop(client);
     drop(host);
 
-    // Locked by hand, which only the passcode ends.
+    // Locked by hand.
     let (host, client) = started(root.path()).await;
     call(&client, "lock_app", json!({})).await;
     drop(client);
@@ -359,20 +359,15 @@ async fn an_apps_key_opens_what_locked_by_itself() {
         "a proof is for one challenge"
     );
 
-    // It opens a host that restarted while locked; Lock now takes the passcode.
+    // It opens a host that restarted while locked, and after Lock now.
     drop(client);
     drop(host);
     let (host, client) = started(root.path()).await;
     reaches(&client, "hw_locked").await;
     call(&client, "unlock_app", app.proof(&client).await).await;
     let lock = call(&client, "lock_app", json!({})).await;
-    assert_eq!(lock["biometrics_ready"], false, "{lock}");
-    let proof = app.proof(&client).await;
-    assert_eq!(
-        refused(&client, "unlock_app", proof).await.code,
-        "unauthorized"
-    );
-    assert_eq!(unlock(&client, PASSCODE).await["ok"], true);
+    assert_eq!(lock["biometrics_ready"], true, "{lock}");
+    call(&client, "unlock_app", app.proof(&client).await).await;
 
     // Turned off, it opens nothing any more.
     call(

@@ -61,8 +61,8 @@ pub struct AppLock {
     pub available: bool,
     /// A recovery phrase ended the last passcode, and there is no new one yet.
     pub ended: bool,
-    /// A face or finger may open it, and would now: not after Lock now, nor
-    /// two weeks after the passcode was last typed.
+    /// A face or finger may open it, and would now: not two weeks after the
+    /// passcode was last typed.
     pub biometrics: bool,
     pub biometrics_ready: bool,
 }
