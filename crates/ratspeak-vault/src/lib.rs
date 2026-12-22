@@ -4,6 +4,8 @@
 //! holds one process-wide job permit, including work detached by async cancellation.
 
 pub mod backup;
+#[cfg(feature = "keystore")]
+mod boot;
 pub mod identity_text;
 #[cfg(feature = "keystore")]
 pub mod native;

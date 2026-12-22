@@ -128,8 +128,9 @@ pub fn acceptable(passcode: &str) -> Result<(), PasscodeError> {
             .all(|pair| i64::from(pair[1] as u32) - i64::from(pair[0] as u32) == by)
     };
     let half = chars.len() / 2;
-    let repeated = (1..=half)
-        .any(|len| chars.len() % len == 0 && chars.chunks(len).all(|part| part == &chars[..len]));
+    let repeated = (1..=half).any(|len| {
+        chars.len().is_multiple_of(len) && chars.chunks(len).all(|part| part == &chars[..len])
+    });
     const COMMON: [&str; 8] = [
         "123321", "112233", "654123", "159753", "147258", "password", "qwerty", "letmein",
     ];
@@ -211,6 +212,67 @@ pub fn remove(
 ) -> Result<(), ProfileKeyError> {
     let _changing = changing();
     set_device(app_dir, load_existing(app_dir)?, key, keystore)
+}
+
+/// The key of a profile whose passcode was typed since the device started, so
+/// a host that only restarts does not ask again. It opens with this device's
+/// secret and this boot's id together, and neither the id nor a use for the
+/// file outlasts the boot.
+const OPENED_FILE: &str = "passcode.opened";
+
+/// Its two ways to be wrapped say whether the app was locked.
+const fn opened_way(locked: bool) -> &'static str {
+    if locked { "opened-locked" } else { "opened" }
+}
+
+pub fn keep_opened(
+    app_dir: &Path,
+    key: &ProfileKey,
+    locked: bool,
+    keystores: &[&dyn Keystore],
+    boot: &[u8],
+) -> Result<(), ProfileKeyError> {
+    let file = load_existing(app_dir)?;
+    let Some(way) = &file.passcode else {
+        return forget_opened(app_dir);
+    };
+    let secret = held_secret(&file, store_named(keystores, &way.store)?)?;
+    let sealed = wrap(key, &both(&secret, boot), opened_way(locked), &file.profile);
+    durable_write(&app_dir.join(OPENED_FILE), sealed.as_bytes()).map_err(io::Error::other)?;
+    Ok(())
+}
+
+/// The key [`keep_opened`] kept, and whether the app was locked. One from
+/// before the device restarted is deleted.
+pub fn opened(
+    app_dir: &Path,
+    keystores: &[&dyn Keystore],
+    boot: &[u8],
+) -> Result<Option<(ProfileKey, bool)>, ProfileKeyError> {
+    let Some(sealed) = read_file_bounded(&app_dir.join(OPENED_FILE), 4096)? else {
+        return Ok(None);
+    };
+    let file = load_existing(app_dir)?;
+    if let Some(way) = &file.passcode
+        && let Ok(sealed) = std::str::from_utf8(&sealed)
+    {
+        let secret = held_secret(&file, store_named(keystores, &way.store)?)?;
+        let with = both(&secret, boot);
+        for locked in [false, true] {
+            if let Ok(key) = unwrap(sealed, &with, opened_way(locked), &file.profile) {
+                return Ok(Some((key, locked)));
+            }
+        }
+    }
+    forget_opened(app_dir)?;
+    Ok(None)
+}
+
+pub fn forget_opened(app_dir: &Path) -> Result<(), ProfileKeyError> {
+    match std::fs::remove_file(app_dir.join(OPENED_FILE)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 /// How long until another passcode can be tried, and how many were wrong.
@@ -436,6 +498,9 @@ pub(super) fn clear_misses(app_dir: &Path, keystore: &dyn Keystore) -> Result<()
     let Some(file) = load(app_dir)? else {
         return Ok(());
     };
+    if file.passcode.is_none() {
+        forget_opened(app_dir)?;
+    }
     forget_wrong(&file.profile);
     if keystore.keeps_counts() {
         match keystore.delete(&misses_name(&file.profile)) {
@@ -691,6 +756,30 @@ mod tests {
         .unwrap();
         open(brought.path(), &[&third], RIGHT, HOURS(1)).unwrap();
         assert!(!brought.path().join(RESTORED_SECRET).exists());
+    }
+
+    #[test]
+    fn a_typed_passcode_lasts_until_the_device_restarts() {
+        let (dir, store, key) = locked();
+        let path = dir.path();
+        assert!(opened(path, &[&store], b"boot 1").unwrap().is_none());
+        for was in [true, false] {
+            keep_opened(path, &key, was, &[&store], b"boot 1").unwrap();
+            let (kept, locked) = opened(path, &[&store], b"boot 1").unwrap().unwrap();
+            assert_eq!((*kept.0, locked), (*key.0, was));
+        }
+        // Nothing to a new passcode's secret or to another boot.
+        set(path, &key, "another-1", &store).unwrap();
+        assert!(opened(path, &[&store], b"boot 1").unwrap().is_none());
+        keep_opened(path, &key, false, &[&store], b"boot 1").unwrap();
+        assert!(opened(path, &[&store], b"boot 2").unwrap().is_none());
+        assert!(!path.join(OPENED_FILE).exists());
+
+        keep_opened(path, &key, false, &[&store], b"boot 2").unwrap();
+        remove(path, &key, &store).unwrap();
+        assert!(!path.join(OPENED_FILE).exists());
+        keep_opened(path, &key, false, &[&store], b"boot 2").unwrap();
+        assert!(!path.join(OPENED_FILE).exists());
     }
 
     #[test]
