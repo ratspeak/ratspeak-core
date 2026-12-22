@@ -404,6 +404,12 @@ test('one identity is here; one with no phrase on this device is backed up as a 
     await one.click(one.$('#setup-arrived-save'));
     same(JSON.parse(one.session.ratspeak_agreement_route), { view: 'identity', action: 'export' });
 
+    const saved = await page({ session: { ratspeak_setup_path: 'handover' },
+        identities: [{ hash: SAM, display_name: 'Sam', is_active: true, has_mnemonic: true, backup: 'saved' }] });
+    await saved.time.advance(5000);
+    assert.equal(saved.$('#setup-step-arrived .solo-lead').textContent, 'Ratspeak now sends and receives through Ratspeak Core.');
+    same(saved.$('#setup-step-arrived .solo-actions').querySelectorAll('button').map(b => b.textContent), ['Open Ratspeak', 'Not now']);
+
     const many = await page({ session: { ratspeak_setup_path: 'handover' }, identities: [
         { hash: SAM, display_name: 'Sam', is_active: true, has_mnemonic: true },
         { hash: JO, display_name: 'Jo' }, { hash: CLUB, display_name: 'Club radio' }, { hash: RIVER, display_name: 'Kai' }] });

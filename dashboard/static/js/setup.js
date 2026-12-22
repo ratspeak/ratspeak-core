@@ -906,13 +906,14 @@ function renderSetupArrival(identities) {
     var phrase = !!active && active.has_mnemonic === true && !active.is_hardware;
     var step = document.getElementById('setup-step-arrived');
     if (!step) return;
+    var saved = !!active && active.backup === 'saved';
     step.innerHTML = '<h1 class="solo-title" tabindex="-1">' + escapeHtml(setupNameList(names) + (names.length > 1 ? ' are here' : ' is here')) + '</h1>' +
-        '<p class="solo-lead">Ratspeak now sends and receives through Ratspeak Core. ' +
-        escapeHtml(phrase ? 'Save ' + name + '’s recovery phrase so you never lose it.' : 'Export a backup of ' + name + ' so you never lose it.') + '</p>' +
+        '<p class="solo-lead">Ratspeak now sends and receives through Ratspeak Core.' +
+        (saved ? '' : ' ' + escapeHtml(phrase ? 'Save ' + name + '’s recovery phrase so you never lose it.' : 'Export a backup of ' + name + ' so you never lose it.')) + '</p>' +
         '<div class="solo-actions">' +
-        '<button type="button" class="ui-btn ui-btn--primary ui-btn--lg ui-btn--block" id="setup-arrived-save" data-arrived-action="' + (phrase ? 'backup' : 'export') + '">' +
-        (phrase ? 'Save recovery phrase' : 'Export a backup') + '</button>' +
-        setupOpenRatspeakButton('setup-arrived-open', '') +
+        (saved ? '' : '<button type="button" class="ui-btn ui-btn--primary ui-btn--lg ui-btn--block" id="setup-arrived-save" data-arrived-action="' + (phrase ? 'backup' : 'export') + '">' +
+            (phrase ? 'Save recovery phrase' : 'Export a backup') + '</button>') +
+        setupOpenRatspeakButton('setup-arrived-open', saved ? 'ui-btn--primary' : '') +
         '<button type="button" class="ui-link" id="setup-arrived-later">Not now</button></div>';
 }
 
