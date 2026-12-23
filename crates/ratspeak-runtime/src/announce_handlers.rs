@@ -9,7 +9,7 @@ use ratspeak_api::network::{NodeState, PropagationNode};
 use rns_identity::destination::Destination;
 use rns_runtime::lifecycle::ShutdownSignal;
 use rns_runtime::reticulum::{AnnounceSubscription, ReticulumHandle};
-use rns_transport::messages::{AnnounceHandlerEvent, PathTableRpcEntry};
+use rns_transport::messages::AnnounceHandlerEvent;
 
 use crate::db;
 use crate::state::AppState;
@@ -480,20 +480,14 @@ async fn refresh_lxmf_route_cache_and_lookup_iface(
         rns.as_ref().map(|mgr| mgr.handle.transport_tx.clone())?
     };
     // Most announces on a busy network refresh a route already known; the
-    // stats poll folds its new times, so only a new or moved route reads the
-    // whole table here.
+    // stats poll folds its new times, so only a new or moved one is read here.
     if let Some(iface) = unmoved_route_interface(state, &tx, dest).await {
         return (!iface.is_empty()).then_some(iface);
     }
-    let entries = crate::transport_observation::local_path_table(&tx).await?;
-    refresh_lxmf_route_cache_from_path_table(state, &entries);
-    entries.iter().find(|e| e.hash == dest).and_then(|e| {
-        if e.interface.is_empty() {
-            None
-        } else {
-            Some(e.interface.clone())
-        }
-    })
+    let observed = std::time::Instant::now();
+    let entry = crate::transport_observation::local_path_entry(&tx, dest).await?;
+    crate::publish_route(state, &entry, observed);
+    (!entry.interface.is_empty()).then_some(entry.interface)
 }
 
 /// The interface of the live route to `dest` known here, when Reticulum's
@@ -548,10 +542,6 @@ async fn record_direct_signal(
             interface: iface.unwrap_or_default().to_string(),
         }),
     );
-}
-
-fn refresh_lxmf_route_cache_from_path_table(state: &Arc<AppState>, entries: &[PathTableRpcEntry]) {
-    crate::publish_route_fold(state, entries);
 }
 
 fn now_f64() -> f64 {
@@ -804,7 +794,7 @@ mod tests {
             Some(crate::lxmf::LxmfManager::load_or_create(dir.path(), None, None).unwrap());
         let dest = [0x6b; 16];
         let cache = |expires: f64| {
-            let mut route = PathTableRpcEntry::default();
+            let mut route = rns_transport::messages::PathTableRpcEntry::default();
             route.hash = dest;
             route.hops = 2;
             route.expires = expires;

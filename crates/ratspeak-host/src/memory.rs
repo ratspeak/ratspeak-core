@@ -44,6 +44,17 @@ pub(crate) fn release(pool: &DbPool) {
     release_allocator_pages();
 }
 
+/// Returns the allocator's free pages `every` so often while `owner` lives.
+pub(crate) async fn release_steadily<T>(owner: std::sync::Weak<T>, every: std::time::Duration) {
+    loop {
+        tokio::time::sleep(every).await;
+        if owner.strong_count() == 0 {
+            return;
+        }
+        let _ = tokio::task::spawn_blocking(release_allocator_pages).await;
+    }
+}
+
 /// Empties the page cache of every idle pooled connection; returns how many.
 /// One in use is left alone, and none is opened for this.
 pub(crate) fn release_sqlite_memory(pool: &DbPool) -> usize {

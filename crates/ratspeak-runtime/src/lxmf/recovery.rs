@@ -212,9 +212,21 @@ impl LxmfManager {
         self.shared_recovery_slots = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
         self.pending_path_recoveries.clear();
         self.route_entries.clear();
-        self.route_hops.clear();
+        self.routes_observed.clear();
         self.route_snapshot_started = Instant::now();
         self.path_recovery_refresh_needed = true;
+    }
+
+    /// A route read after its recovery finished ends the wait for a snapshot.
+    pub(super) fn path_recovery_observed(&mut self, dest: [u8; 16], observed: Instant) {
+        if self
+            .pending_path_recoveries
+            .get(&dest)
+            .and_then(|pending| pending.awaiting_snapshot)
+            .is_some_and(|started| observed > started)
+        {
+            self.pending_path_recoveries.remove(&dest);
+        }
     }
 
     pub(crate) fn take_path_recovery_refresh(&mut self) -> bool {
@@ -302,7 +314,7 @@ impl LxmfManager {
             if pending.started_at.elapsed() >= RECOVERY_WAIT_LIMIT {
                 self.pending_path_recoveries.remove(&dest);
                 self.route_entries.remove(&dest);
-                self.route_hops.remove(&dest);
+                self.routes_observed.remove(&dest);
                 self.path_recovery_refresh_needed = true;
                 tracing::warn!(
                     reason = "recovery_wait_timeout",
@@ -351,7 +363,7 @@ impl LxmfManager {
                         // These are only app observations. The atomic actor
                         // operation already preserved any newer real route.
                         self.route_entries.remove(&dest);
-                        self.route_hops.remove(&dest);
+                        self.routes_observed.remove(&dest);
                         pending.reply = None;
                         pending.awaiting_snapshot = Some(Instant::now());
                     } else {

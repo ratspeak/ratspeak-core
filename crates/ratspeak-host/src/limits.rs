@@ -35,6 +35,12 @@ pub struct HostLimits {
     /// Reticulum's duplicate-packet hashlist cap; `None` keeps upstream's
     /// 1,000,000.
     pub hashlist_maxsize: Option<usize>,
+    /// Destinations Reticulum remembers at most; `None` keeps upstream's
+    /// linger times alone. Contacts and destinations in use always stay.
+    pub known_destinations_max: Option<usize>,
+    /// How often the allocator's free pages go back to the system unasked;
+    /// `None` keeps them for reuse until the system reports pressure.
+    pub free_page_release: Option<Duration>,
     /// What an Activity capture holds in memory; it is never written down.
     pub activity: ActivityLimits,
 }
@@ -52,6 +58,8 @@ impl HostLimits {
             event_live_capacity: 2048,
             transfer_limit_bytes: None,
             hashlist_maxsize: None,
+            known_destinations_max: None,
+            free_page_release: None,
             // Android's recorder keeps its smaller mobile sizes.
             activity: ActivityLimits::PLATFORM,
         }
@@ -96,6 +104,14 @@ impl HostLimits {
             // it doubles: two 1 MiB tables. Upstream's 1,000,000 grows one to
             // 16.5 MiB, and iOS killed its resize at 458,752 entries.
             hashlist_maxsize: Some(45_000),
+            // Twice the never-used paths upstream keeps. Each costs a few KiB
+            // across the host, and a busy network announces thousands within
+            // the minutes upstream lets one linger.
+            known_destinations_max: Some(3_000),
+            // iOS counts freed pages the allocator keeps, and ends the tunnel at
+            // its limit however little is in use: a burst of announces leaves
+            // more free than used.
+            free_page_release: Some(Duration::from_secs(10)),
             // Half of Android's ring, whose 1,000 slots take about a quarter
             // of the MiB up front; a quarter of its queue (about 38 KiB, held
             // capture or not); a short pseudonym per retained event, as
@@ -127,6 +143,7 @@ impl HostLimits {
         RuntimeLimits {
             transfer_limit_bytes: self.transfer_limit_bytes,
             hashlist_maxsize: self.hashlist_maxsize,
+            known_destinations_max: self.known_destinations_max,
             activity: self.activity,
             profile: Default::default(),
         }

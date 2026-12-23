@@ -7073,16 +7073,22 @@ fn fold_routes_from_path_table(
     entries: &[rns_transport::messages::PathTableRpcEntry],
     started: Instant,
 ) -> (Option<lxmf::RouteFold>, u64) {
+    fold_routes(state, |mgr| {
+        mgr.replace_routes_observed_at(entries, started)
+    })
+}
+
+fn fold_routes(
+    state: &AppState,
+    fold: impl FnOnce(&mut lxmf::LxmfManager) -> Option<lxmf::RouteFold>,
+) -> (Option<lxmf::RouteFold>, u64) {
     let _publication = state
         .path_publication
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (fold, revision) = match state.lxmf.lock() {
         Ok(mut lxmf) => match lxmf.as_mut() {
-            Some(mgr) => (
-                mgr.replace_routes_observed_at(entries, started),
-                mgr.path_index_revision(),
-            ),
+            Some(mgr) => (fold(mgr), mgr.path_index_revision()),
             None => return (None, 0),
         },
         Err(_) => return (None, 0),
@@ -7123,19 +7129,19 @@ fn new_route_observations(
         .collect()
 }
 
-/// A fold made outside the stats poll, as when an announce refreshes the
-/// routes: its delta and its news go out now, or the poll would find nothing
-/// left to tell.
-pub(crate) fn publish_route_fold(
+/// The route an announce brought, folded outside the stats poll: its delta and
+/// its news go out now, or the poll would find nothing left to tell.
+pub(crate) fn publish_route(
     state: &AppState,
-    entries: &[rns_transport::messages::PathTableRpcEntry],
+    entry: &rns_transport::messages::PathTableRpcEntry,
+    observed: Instant,
 ) {
-    let (fold, _) = fold_routes_from_path_table(state, entries, Instant::now());
-    let Some(fold) = fold else {
+    let (Some(fold), _) = fold_routes(state, |mgr| mgr.observe_route(entry, observed)) else {
         return;
     };
     let origin = state.activity_request_fence();
-    for observation in new_route_observations(state, fold.added, !entries.is_empty()) {
+    // One route is no baseline: the restored ones may still be missing.
+    for observation in new_route_observations(state, fold.added, false) {
         record_poll_activity(state, origin, observation);
     }
 }
@@ -7539,7 +7545,7 @@ async fn poll_stats_loop(
                         .iter()
                         .map(|a| (a.dest_hash, a.timestamp))
                         .collect();
-                    mgr.prune_compression_support(&announces);
+                    mgr.prune_announced_facts(&announces);
                 }
                 if identities_changed || router_changed {
                     crate::lxmf_persistence::schedule_announce_persistence(&state, router_changed);
@@ -8635,16 +8641,19 @@ async fn sweep_stale_game_deliveries(state: &AppState) {
 // Batches per-peer updates into one emit per poll: per-peer emits drained
 // the JNI global-ref table (cap 51,200) on Android in ~10 min and SIGABRT'd.
 pub(crate) fn emit_peers_batch(state: &AppState, rows: &[db::PeerRow]) {
-    if rows.is_empty() {
-        return;
+    // Clients merge each by hash, so a busy network's thousands go in parts:
+    // as JSON values they take kilobytes each.
+    for rows in rows.chunks(PEERS_PER_EVENT) {
+        let peers: Vec<_> = rows
+            .iter()
+            .cloned()
+            .map(|row| peer_view_with_signal(state, row))
+            .collect();
+        state.emit::<events::PeersUpdated>(&PeersUpdate { peers });
     }
-    let peers: Vec<_> = rows
-        .iter()
-        .cloned()
-        .map(|row| peer_view_with_signal(state, row))
-        .collect();
-    state.emit::<events::PeersUpdated>(&PeersUpdate { peers });
 }
+
+const PEERS_PER_EVENT: usize = 128;
 
 const SENDER_PATH_REQUEST_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
@@ -11818,7 +11827,7 @@ mod route_fold_tests {
         entry
     }
 
-    // A fold an announce makes outside the poll sends its delta at once; the
+    // A route an announce brings outside the poll sends its delta at once; the
     // poll then finds nothing to tell, and stats it built earlier still name
     // the newest revision, so no client reloads its index.
     #[test]
@@ -11835,8 +11844,8 @@ mod route_fold_tests {
         let first = path_index_revision(&state);
         let poll_started = Instant::now();
 
-        publish_route_fold(&state, &[route(1, 2)]);
-        publish_route_fold(&state, &[route(1, 2), route(2, 3)]);
+        publish_route(&state, &route(1, 2), Instant::now());
+        publish_route(&state, &route(2, 3), Instant::now());
         let sent = deltas();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].base, first);
@@ -11844,9 +11853,11 @@ mod route_fold_tests {
         assert!(sent[1].upsert.contains_key(&hex::encode([2u8; 16])));
         let newest = sent[1].revision;
 
-        let (fold, revision) =
-            fold_routes_from_path_table(&state, &[route(1, 2), route(2, 3)], poll_started);
-        assert!(fold.is_none(), "the poll's older snapshot is stale");
+        let (fold, revision) = fold_routes_from_path_table(&state, &[route(1, 2)], poll_started);
+        assert!(
+            fold.unwrap().delta.is_none(),
+            "the poll read an older table"
+        );
         assert_eq!(revision, newest);
         assert_eq!(deltas().len(), 2);
 
@@ -11864,7 +11875,7 @@ mod route_fold_tests {
 
         // With no reader the delta waits; the next stats name its revision.
         state.is_foreground.store(false, Ordering::Relaxed);
-        publish_route_fold(&state, &[route(1, 2)]);
+        publish_route(&state, &route(1, 4), Instant::now());
         assert_eq!(deltas().len(), 2);
         state.publish_stats(&StatsSnapshot::default());
         assert_eq!(named("network_reach"), path_index_revision(&state));

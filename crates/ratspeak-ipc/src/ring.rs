@@ -165,17 +165,23 @@ impl ReplayRing {
     }
 }
 
-/// Roughly what a JSON payload holds on the heap.
+/// Roughly what a JSON payload holds on the heap, beside the value itself.
 fn payload_size(value: &Value) -> usize {
+    const VALUE: usize = std::mem::size_of::<Value>();
+    // A `BTreeMap` leaf has room for eleven entries however few it holds;
+    // about eight fill it.
+    const LEAF: usize = 11 * (std::mem::size_of::<String>() + VALUE) + 16;
+    let text = |length: usize| length.next_multiple_of(16);
     match value {
-        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
-        Value::String(text) => 24 + text.len(),
-        Value::Array(items) => 24 + items.iter().map(payload_size).sum::<usize>(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => 0,
+        Value::String(value) => text(value.len()),
+        Value::Array(items) => items.len() * VALUE + items.iter().map(payload_size).sum::<usize>(),
         Value::Object(map) => {
-            32 + map
-                .iter()
-                .map(|(key, item)| 24 + key.len() + payload_size(item))
-                .sum::<usize>()
+            map.len().div_ceil(8) * LEAF
+                + map
+                    .iter()
+                    .map(|(key, item)| text(key.len()) + payload_size(item))
+                    .sum::<usize>()
         }
     }
 }
@@ -211,7 +217,7 @@ mod tests {
 
     #[test]
     fn large_payloads_are_evicted_by_bytes_before_the_count_is_reached() {
-        let mut ring = ReplayRing::new("boot-1", 1, 1, 4096).with_byte_budget(64 * 1024);
+        let mut ring = ReplayRing::new("boot-1", 1, 1, 4096).with_byte_budget(512 * 1024);
         let start = ring.cursor();
         let rows: Vec<_> = (0..200)
             .map(|n| json!({"hash": format!("{n:032x}")}))
@@ -224,7 +230,7 @@ mod tests {
                 json!({ "peers": rows }),
             );
         }
-        assert!(ring.bytes <= 64 * 1024, "{} bytes held", ring.bytes);
+        assert!(ring.bytes <= 512 * 1024, "{} bytes held", ring.bytes);
         assert!(ring.entries.len() < 100);
         assert_eq!(ring.since(&start), Err(ResyncReason::Gap));
         let newest = ring.since(&Cursor {

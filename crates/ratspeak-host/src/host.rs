@@ -863,6 +863,12 @@ impl Host {
         }
         let serving =
             listener.map(|listener| tokio::spawn(server::serve(Arc::clone(&server), listener)));
+        if let Some(every) = limits.free_page_release {
+            tokio::spawn(crate::memory::release_steadily(
+                Arc::downgrade(&server),
+                every,
+            ));
+        }
         Ok((state, server, serving))
     }
 

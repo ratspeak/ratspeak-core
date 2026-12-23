@@ -10,6 +10,9 @@ pub struct RuntimeLimits {
     pub transfer_limit_bytes: Option<usize>,
     /// Reticulum's duplicate-packet hashlist cap; `None` keeps upstream's.
     pub hashlist_maxsize: Option<usize>,
+    /// Destinations Reticulum remembers at most; `None` keeps upstream's
+    /// linger times alone.
+    pub known_destinations_max: Option<usize>,
     pub activity: ActivityLimits,
     /// What the host may run where it runs.
     pub profile: crate::profile::Profile,

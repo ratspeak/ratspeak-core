@@ -2188,8 +2188,6 @@ mod tests {
             )),
         ));
         assert!(!mgr.propagation_node_ready_for_send(&node));
-        mgr.update_route_hop(node, 1);
-        assert!(!mgr.propagation_node_ready_for_send(&node));
         let now = now_f64();
         mgr.replace_route_hops_from_path_table(&[{
             let mut entry = rns_transport::messages::PathTableRpcEntry::default();

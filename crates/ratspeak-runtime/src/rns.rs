@@ -55,6 +55,7 @@ pub(crate) fn init_options(limits: &RuntimeLimits) -> InitOptions {
     // An unreachable server costs one connect timeout in all, not one each.
     options.start_interfaces_concurrently = true;
     options.hashlist_maxsize = limits.hashlist_maxsize;
+    options.known_destinations_max = limits.known_destinations_max;
     options.read_config = ReadConfig(crate::rns_config::read_config_file);
     options
 }

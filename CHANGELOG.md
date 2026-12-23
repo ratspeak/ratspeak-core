@@ -14,6 +14,10 @@ changes that materially affect how an artifact is reproduced.
 - One passcode locks both apps, if you want one, and Face ID, Touch ID, or your fingerprint opens them. After a restart, type it once.
 - If a Ratspeak 1.x database is damaged, the update keeps everything that still reads, saves the original, and tells you what couldn't be read.
 
+### Fixed and improved
+
+- Ratspeak Core on iPhone handles busier networks, with hundreds of connections and thousands of destinations.
+
 ### Build and compatibility
 
 - SQLCipher, with ciphers from the Rust crates the network already uses, replaces SQLite. Earlier versions can't open a profile this one has encrypted.

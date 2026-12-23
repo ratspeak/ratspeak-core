@@ -63,6 +63,13 @@ pub(crate) struct RouteFold {
     pub added: Vec<([u8; 16], u8)>,
 }
 
+#[derive(Default)]
+struct PendingFold {
+    upsert: std::collections::BTreeMap<String, ratspeak_api::network::PathEntry>,
+    remove: Vec<String>,
+    added: Vec<([u8; 16], u8)>,
+}
+
 /// Path index revisions never repeat, so a delta from another manager
 /// cannot apply to an index built from this one. Seeded from the clock, so a
 /// client that outlived a host restart cannot take a new host's revision for
@@ -1381,7 +1388,6 @@ pub struct LxmfManager {
     /// [`Self::download_key_epoch`] for the sets it was computed from.
     download_key_epoch_cache: Option<(DownloadKeyInputs, [u8; 32])>,
     peer_lxmf_compression_support: HashMap<[u8; 16], CompressionSupport>,
-    route_hops: HashMap<[u8; 16], u8>,
     route_entries: HashMap<[u8; 16], PathTableRpcEntry>,
     /// The dashboard path index's revision: unique across managers.
     route_revision: u64,
@@ -1390,6 +1396,8 @@ pub struct LxmfManager {
     shared_recovery_slots: std::sync::Arc<tokio::sync::Semaphore>,
     pending_path_recoveries: HashMap<[u8; 16], recovery::PendingPathRecovery>,
     route_snapshot_started: Instant,
+    /// When the routes folded singly since that snapshot were read.
+    routes_observed: HashMap<[u8; 16], Instant>,
     path_recovery_refresh_needed: bool,
     delivery_timing: timing::DeliveryTimingCache,
     /// Held so identity-switch can re-register with the transport actor.
@@ -2741,7 +2749,6 @@ impl LxmfManager {
             known_identities_persisted_revision: 0,
             download_key_epoch_cache: None,
             peer_lxmf_compression_support: HashMap::new(),
-            route_hops: HashMap::new(),
             route_entries: HashMap::new(),
             route_revision: next_route_revision(),
             path_recovery: None,
@@ -2749,6 +2756,7 @@ impl LxmfManager {
             shared_recovery_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
             pending_path_recoveries: HashMap::new(),
             route_snapshot_started: Instant::now(),
+            routes_observed: HashMap::new(),
             path_recovery_refresh_needed: false,
             delivery_timing: timing::DeliveryTimingCache::default(),
             delivery_tx: None,
@@ -5063,19 +5071,25 @@ impl LxmfManager {
         count
     }
 
-    /// Keep the compression cache to destinations still announced; the
-    /// database keeps each fact for the rest.
-    pub(crate) fn prune_compression_support(
+    /// Keep what was announced to the destinations Reticulum still knows, once
+    /// the others outnumber them; the database keeps compression for the rest.
+    pub(crate) fn prune_announced_facts(
         &mut self,
         announces: &[rns_transport::messages::AnnounceRpcEntry],
     ) {
-        if self.peer_lxmf_compression_support.len() <= announces.len().saturating_mul(2).max(256) {
+        let kept = announces.len().saturating_mul(2).max(256);
+        if self.peer_lxmf_compression_support.len() <= kept && self.ratchet_answers.len() <= kept {
             return;
         }
         let current: std::collections::HashSet<[u8; 16]> =
             announces.iter().map(|a| a.dest_hash).collect();
         self.peer_lxmf_compression_support
             .retain(|dest, _| current.contains(dest));
+        self.peer_lxmf_compression_support.shrink_to_fit();
+        // The next tick asks again for the ones a waiting message needs.
+        self.ratchet_answers
+            .retain(|dest, _| current.contains(dest));
+        self.ratchet_answers.shrink_to_fit();
     }
 
     /// Whether each contact had a path at the last poll.
@@ -5355,6 +5369,7 @@ impl LxmfManager {
     }
 
     /// Fold a path-table snapshot into the routes in place; `None` when stale.
+    /// Routes folded singly after it `started` are newer and stay.
     pub(crate) fn replace_routes_observed_at(
         &mut self,
         entries: &[PathTableRpcEntry],
@@ -5364,52 +5379,80 @@ impl LxmfManager {
             return None;
         }
         self.route_snapshot_started = started;
-        self.route_hops.clear();
-        let mut added = Vec::new();
-        let mut upsert = std::collections::BTreeMap::new();
+        self.routes_observed.retain(|_, at| *at > started);
+        let mut fold = PendingFold::default();
         for entry in entries {
-            self.route_hops.insert(entry.hash, entry.hops.max(1));
-            let shown_before = match self.route_entries.get_mut(&entry.hash) {
-                Some(known) if known == entry => continue,
-                Some(known) => {
-                    let shown = crate::rns::path_index_row(known);
-                    known.clone_from(entry);
-                    Some(shown)
-                }
-                None => {
-                    self.route_entries.insert(entry.hash, entry.clone());
-                    added.push((entry.hash, entry.hops));
-                    None
-                }
-            };
-            let shown = crate::rns::path_index_row(entry);
-            if shown_before.as_ref() != Some(&shown) {
-                upsert.insert(hex::encode(entry.hash), shown);
+            if !self.routes_observed.contains_key(&entry.hash) {
+                self.fold_route(entry, &mut fold);
             }
         }
-        let mut remove = Vec::new();
         // Path-table keys are unique, so a larger map holds a removed route.
         if self.route_entries.len() > entries.len() {
             let current: std::collections::HashSet<[u8; 16]> =
                 entries.iter().map(|entry| entry.hash).collect();
+            let observed = &self.routes_observed;
             self.route_entries.retain(|hash, _| {
-                let keep = current.contains(hash);
+                let keep = current.contains(hash) || observed.contains_key(hash);
                 if !keep {
-                    remove.push(hex::encode(hash));
+                    fold.remove.push(hex::encode(hash));
                 }
                 keep
             });
         }
-        let delta = (!upsert.is_empty() || !remove.is_empty()).then(|| {
+        Some(self.finish_fold(fold))
+    }
+
+    /// Fold the one route an announce brought, read from the path table at
+    /// `observed`; `None` when a newer snapshot is already in.
+    pub(crate) fn observe_route(
+        &mut self,
+        entry: &PathTableRpcEntry,
+        observed: Instant,
+    ) -> Option<RouteFold> {
+        if observed < self.route_snapshot_started {
+            return None;
+        }
+        self.routes_observed.insert(entry.hash, observed);
+        self.path_recovery_observed(entry.hash, observed);
+        let mut fold = PendingFold::default();
+        self.fold_route(entry, &mut fold);
+        Some(self.finish_fold(fold))
+    }
+
+    fn fold_route(&mut self, entry: &PathTableRpcEntry, fold: &mut PendingFold) {
+        let shown_before = match self.route_entries.get_mut(&entry.hash) {
+            Some(known) if known == entry => return,
+            Some(known) => {
+                let shown = crate::rns::path_index_row(known);
+                known.clone_from(entry);
+                Some(shown)
+            }
+            None => {
+                self.route_entries.insert(entry.hash, entry.clone());
+                fold.added.push((entry.hash, entry.hops));
+                None
+            }
+        };
+        let shown = crate::rns::path_index_row(entry);
+        if shown_before.as_ref() != Some(&shown) {
+            fold.upsert.insert(hex::encode(entry.hash), shown);
+        }
+    }
+
+    fn finish_fold(&mut self, fold: PendingFold) -> RouteFold {
+        let delta = (!fold.upsert.is_empty() || !fold.remove.is_empty()).then(|| {
             let base = std::mem::replace(&mut self.route_revision, next_route_revision());
             ratspeak_api::network::PathIndexDelta {
                 base,
                 revision: self.route_revision,
-                upsert,
-                remove,
+                upsert: fold.upsert,
+                remove: fold.remove,
             }
         });
-        Some(RouteFold { delta, added })
+        RouteFold {
+            delta,
+            added: fold.added,
+        }
     }
 
     /// The path index: every route, by destination.
@@ -5472,17 +5515,13 @@ impl LxmfManager {
 
     /// Forget every route, as after Clear routes.
     pub fn clear_routes(&mut self) {
-        self.route_hops.clear();
         self.route_entries.clear();
+        self.routes_observed.clear();
         self.route_revision = next_route_revision();
     }
 
     pub(crate) fn route_entry(&self, dest_hash: &[u8; 16]) -> Option<&PathTableRpcEntry> {
         self.route_entries.get(dest_hash)
-    }
-
-    pub fn update_route_hop(&mut self, dest_hash: [u8; 16], hops: u8) {
-        self.route_hops.insert(dest_hash, hops.max(1));
     }
 
     fn direct_route_entry(&self, dest_hash: [u8; 16], now: f64) -> Option<&PathTableRpcEntry> {
@@ -5959,7 +5998,7 @@ impl LxmfManager {
             tracing::warn!(
                 dest = %crate::short_id(&dest_hex),
                 has_path = false,
-                cached_hops = self.route_hops.get(&dest_hash).copied(),
+                cached_hops = self.route_entry(&dest_hash).map(|entry| entry.hops),
                 "outbound LXMF: Direct delivery has no current path snapshot"
             );
         }
@@ -9992,6 +10031,43 @@ mod tests {
     }
 
     #[test]
+    fn a_route_an_announce_brought_outlives_an_older_snapshot_only() {
+        let route = |byte: u8, hops: u8| {
+            let mut entry = PathTableRpcEntry::default();
+            entry.hash = [byte; 16];
+            entry.hops = hops;
+            entry.expires = 1_000.0;
+            entry
+        };
+        let mut mgr = test_manager();
+        let snapshot_started = Instant::now();
+        let observed = snapshot_started + Duration::from_millis(5);
+        let fold = mgr.observe_route(&route(1, 1), observed).unwrap();
+        assert_eq!(fold.added, [([1; 16], 1)]);
+        assert_eq!(fold.delta.unwrap().upsert.len(), 1);
+
+        // Read before the announce: it lacks one route and has another as it was.
+        mgr.observe_route(&route(2, 1), observed).unwrap();
+        let fold = mgr
+            .replace_routes_observed_at(&[route(2, 4), route(3, 2)], snapshot_started)
+            .unwrap();
+        assert_eq!(fold.added, [([3; 16], 2)]);
+        assert!(fold.delta.unwrap().remove.is_empty());
+        assert_eq!(mgr.route_entry(&[1; 16]).unwrap().hops, 1);
+        assert_eq!(mgr.route_entry(&[2; 16]).unwrap().hops, 1);
+
+        // Read after it: what the table no longer has is gone.
+        let later = observed + Duration::from_millis(5);
+        let fold = mgr
+            .replace_routes_observed_at(&[route(2, 4)], later)
+            .unwrap();
+        assert_eq!(fold.delta.unwrap().remove.len(), 2);
+        assert!(mgr.route_entry(&[1; 16]).is_none());
+        assert_eq!(mgr.route_entry(&[2; 16]).unwrap().hops, 4);
+        assert!(mgr.observe_route(&route(1, 1), observed).is_none());
+    }
+
+    #[test]
     fn identified_lxmf_link_registers_backchannel() {
         let mut mgr = test_manager();
         let (transport_tx, _transport_rx) = mpsc::channel::<TransportMessage>(8);
@@ -10663,7 +10739,6 @@ mod tests {
             false
         ));
         assert!(mgr.route_entries.contains_key(&dest));
-        assert!(mgr.route_hops.contains_key(&dest));
 
         match rx.try_recv().unwrap() {
             TransportMessage::RequestPath { destination_hash } => {

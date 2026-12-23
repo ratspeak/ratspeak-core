@@ -116,23 +116,26 @@ async fn packet_metric(
         .flatten()
 }
 
-pub async fn local_path_table(
+/// The path to `destination` as this process's own table has it.
+pub async fn local_path_entry(
     transport_tx: &mpsc::Sender<TransportMessage>,
-) -> Option<Vec<PathTableRpcEntry>> {
-    local_path_table_with_timeout(transport_tx, PATH_TABLE_OBSERVATION_TIMEOUT).await
+    destination: [u8; 16],
+) -> Option<PathTableRpcEntry> {
+    let query = TransportQuery::GetPathEntry { dest: destination };
+    local_paths(transport_tx, query, PATH_TABLE_OBSERVATION_TIMEOUT)
+        .await?
+        .pop()
 }
 
-async fn local_path_table_with_timeout(
+async fn local_paths(
     transport_tx: &mpsc::Sender<TransportMessage>,
+    query: TransportQuery,
     timeout: Duration,
 ) -> Option<Vec<PathTableRpcEntry>> {
     let (response_tx, response_rx) = tokio::sync::oneshot::channel();
     let transaction = async {
         transport_tx
-            .send(TransportMessage::Rpc {
-                query: TransportQuery::GetPathTable,
-                response_tx,
-            })
+            .send(TransportMessage::Rpc { query, response_tx })
             .await
             .ok()?;
         match response_rx.await.ok()? {
@@ -260,7 +263,11 @@ mod tests {
             .expect("prefill actor channel");
 
         let started = std::time::Instant::now();
-        assert!(local_path_table_with_timeout(&tx, timeout).await.is_none());
+        assert!(
+            local_paths(&tx, TransportQuery::GetPathTable, timeout)
+                .await
+                .is_none()
+        );
         assert!(started.elapsed() < Duration::from_secs(1));
         drop(rx);
     }
@@ -279,7 +286,11 @@ mod tests {
             drop(response_tx);
         });
 
-        assert!(local_path_table_with_timeout(&tx, timeout).await.is_none());
+        assert!(
+            local_paths(&tx, TransportQuery::GetPathTable, timeout)
+                .await
+                .is_none()
+        );
         responder.abort();
     }
 
@@ -298,7 +309,7 @@ mod tests {
         });
 
         assert!(
-            local_path_table_with_timeout(&tx, Duration::from_secs(1))
+            local_paths(&tx, TransportQuery::GetPathTable, Duration::from_secs(1))
                 .await
                 .is_none()
         );
