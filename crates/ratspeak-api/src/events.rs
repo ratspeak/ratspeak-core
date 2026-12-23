@@ -36,8 +36,10 @@ pub trait Visitor {
     fn visit<E: Event>(&mut self);
 }
 
-/// Events after which a client re-reads the host's identity state.
+/// Events after which a client re-reads the host's identity state. A locked app holds most of
+/// them back, so an unlock counts as one.
 pub const IDENTITY_CHANGES: &[&str] = &[
+    AppLockChanged::NAME,
     IdentitySwitching::NAME,
     IdentitySwitched::NAME,
     IdentitySwitchFailed::NAME,

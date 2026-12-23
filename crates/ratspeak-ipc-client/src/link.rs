@@ -784,6 +784,15 @@ mod pause_tests {
     /// A host that answers the handshake and `host_info`, sends one event per
     /// connection after the subscribe, and reports what each client did.
     async fn fake_host(endpoint: &Endpoint) -> mpsc::UnboundedReceiver<Seen> {
+        fake_host_sending(endpoint, "stats_update", "ready").await
+    }
+
+    /// As [`fake_host`], sending `event` after the subscribe and in `first_stage` until then.
+    async fn fake_host_sending(
+        endpoint: &Endpoint,
+        event: &'static str,
+        first_stage: &'static str,
+    ) -> mpsc::UnboundedReceiver<Seen> {
         let mut listener = Listener::bind(endpoint).await.expect("bind");
         let (seen, report) = mpsc::unbounded_channel();
         tokio::spawn(async move {
@@ -814,28 +823,31 @@ mod pause_tests {
                         .await
                         .expect("welcome");
                     let _ = seen.send(Seen::Connected);
+                    let mut stage = first_stage;
                     while let Ok(Some(frame)) = frames.next().await {
                         match frame.parse::<ClientMessage>().expect("client message") {
                             ClientMessage::Call { id, name, .. } => {
                                 if name.starts_with("audio_") {
-                                    let _ = seen.send(Seen::Audio(name));
+                                    let _ = seen.send(Seen::Audio(name.clone()));
                                 }
                                 let reply = send(HostMessage::ok(
                                     id,
-                                    json!({"identity": {"locked": false}, "stage": "ready"}),
+                                    json!({"identity": {"locked": false}, "stage": stage}),
                                 ));
                                 let _ = write_frame(&mut writer, &reply, MAX_FRAME_LEN).await;
+                                if name == "host_info" && stage != "ready" {
+                                    stage = "ready";
+                                    let _ = write_frame(
+                                        &mut writer,
+                                        &send(sent(seq, event)),
+                                        MAX_FRAME_LEN,
+                                    )
+                                    .await;
+                                }
                             }
                             ClientMessage::Subscribe { after } => {
                                 let _ = seen.send(Seen::Subscribed(after.map(|cursor| cursor.seq)));
-                                let event = send(HostMessage::Event(EventEnvelope {
-                                    epoch: "e".into(),
-                                    seq,
-                                    igen: 1,
-                                    rgen: 1,
-                                    name: "stats_update".into(),
-                                    payload: Value::Null,
-                                }));
+                                let event = send(sent(seq, "stats_update"));
                                 let _ = write_frame(&mut writer, &event, MAX_FRAME_LEN).await;
                             }
                             _ => {}
@@ -846,6 +858,17 @@ mod pause_tests {
             }
         });
         report
+    }
+
+    fn sent(seq: u64, name: &str) -> HostMessage {
+        HostMessage::Event(EventEnvelope {
+            epoch: "e".into(),
+            seq,
+            igen: 1,
+            rgen: 1,
+            name: name.into(),
+            payload: Value::Null,
+        })
     }
 
     async fn ready(link: &HostLink) {
@@ -904,6 +927,17 @@ mod pause_tests {
             Seen::Subscribed(Some(1)),
             "replay from the cursor"
         );
+    }
+
+    /// A locked app keeps its start to itself; the unlock is what this link hears.
+    #[tokio::test]
+    async fn a_link_made_while_a_locked_host_starts_is_ready_after_the_unlock() {
+        let (_root, endpoint) = setup();
+        let _seen = fake_host_sending(&endpoint, "app_lock_changed", "lxmf").await;
+        let (link, _events) = HostLink::start(endpoint, ClientKind::Messenger, "test");
+        tokio::time::timeout(Duration::from_secs(10), ready(&link))
+            .await
+            .expect("ready after the unlock");
     }
 
     #[tokio::test(start_paused = true)]
