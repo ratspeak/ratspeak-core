@@ -234,7 +234,7 @@ test('Ratspeak Core opened first finds Ratspeak’s identities and offers to bri
     same(p.visible(), ['setup-step-bring'], 'in place of Create, Restore, and a hardware key');
     assert.equal(p.$('#setup-step-bring h1').textContent, 'Your Ratspeak data is on this iPhone');
     assert.equal(p.$('#setup-step-bring .solo-lead').textContent,
-        'Ratspeak has Sam and Jo, with their messages and contacts. Bring them here instead of starting over.');
+        'Ratspeak has Sam and Jo, with their messages and contacts.');
     same(p.doc.querySelectorAll('#setup-step-bring .lbl').map(row => row.textContent),
         ['Sam412 messages · 23 contacts', 'Jo38 messages · 4 contacts'], 'in use first, names and counts only');
     assert.equal(p.$('#setup-bring-open').textContent, 'Open Ratspeak to bring them');
@@ -255,7 +255,7 @@ test('one Ratspeak identity is brought as one; none, none installed, or a staged
         handover: { staged: false, received: null, ratspeak_installed: true,
             ratspeak: { has_profile: true, identities: [{ name: 'Sam', address: SAM, messages: 1, contacts: 1, in_use: true }] } } });
     assert.equal(one.$('#setup-step-bring .solo-lead').textContent,
-        'Ratspeak has Sam, with its messages and contacts. Bring it here instead of starting over.');
+        'Ratspeak has Sam, with its messages and contacts.');
     assert.equal(one.$('#setup-bring-open').textContent, 'Open Ratspeak to bring it');
     assert.equal(one.$('#setup-step-bring .lbl').textContent, 'Sam1 message · 1 contact');
     for (const handover of [

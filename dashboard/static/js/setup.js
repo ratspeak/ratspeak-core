@@ -956,8 +956,7 @@ function renderSetupBring(summary) {
             '<span class="lbl" aria-hidden="true"><span>' + escapeHtml(name) + '</span><small>' + escapeHtml(counts) + '</small></span></li>';
     }).join('');
     step.innerHTML = '<h1 class="solo-title" tabindex="-1">Your Ratspeak data is on this iPhone</h1>' +
-        '<p class="solo-lead">Ratspeak has ' + escapeHtml(setupNameList(names)) + (one ? ', with its messages and contacts. Bring it' : ', with their messages and contacts. Bring them') +
-        ' here instead of starting over.</p>' +
+        '<p class="solo-lead">Ratspeak has ' + escapeHtml(setupNameList(names)) + (one ? ', with its messages and contacts.</p>' : ', with their messages and contacts.</p>') +
         '<ul class="ui-choices setup-bring-list" aria-label="Identities in Ratspeak">' + rows + '</ul>' +
         '<div class="solo-actions">' +
         '<button type="button" class="ui-btn ui-btn--primary ui-btn--lg ui-btn--block" id="setup-bring-open">' +
