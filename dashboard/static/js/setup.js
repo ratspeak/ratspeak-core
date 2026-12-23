@@ -182,7 +182,7 @@ var SETUP_PATH_KEY = 'ratspeak_setup_path';
 var SETUP_HELD_ROUTE_KEY = 'ratspeak_agreement_route';
 // A Start whose prompt never reported back shows the off step after this long; a later Allow still continues.
 var SETUP_VPN_GIVE_UP_MS = 20000;
-var setupAgreement = { load: null, accepted: null, elsewhere: null, viewed: {}, gate: '', start: null, lastPath: '', welcome: '' };
+var setupAgreement = { load: null, accepted: null, elsewhere: null, kept: {}, gate: '', start: null, lastPath: '', welcome: '' };
 // iOS before its first Start: no host serves, so the welcome and the agreement draw without one.
 var setupHostless = false;
 
@@ -229,15 +229,13 @@ function setupAgreementHolds() {
 
 function openSetupAgreementDocument(id, changed) {
     return new Promise(function(resolve) {
-        var shown = [];
         var sheet = RS.legal && typeof RS.legal.open === 'function' && RS.legal.open(id, {
             changed: changed,
-            onView: function(docId) { if (shown.indexOf(docId) === -1) shown.push(docId); },
-            onClose: function() { resolve(shown); }
+            onClose: resolve
         });
         if (!sheet) {
             if (typeof showToast === 'function') showToast('This document could not be opened.', 'toast-error', 5000);
-            resolve([]);
+            resolve();
         }
     });
 }
@@ -263,13 +261,11 @@ function renderSetupAgreement(variant, proceed) {
         root: document.getElementById('setup-step-agreement'),
         variant: variant,
         rows: rest ? docs.filter(function(doc) { return plan.required.indexOf(doc.id) !== -1; }) : docs,
-        required: update ? plan.required : null,
         updated: update ? plan.updated : [],
-        viewed: setupAgreement.viewed,
+        kept: setupAgreement.kept,
         lead: update ? RS.kit.agreement.updateLead(docs, plan.updated) : SETUP_AGREEMENT_LEADS[variant],
         // The 18 or older line and the Terms were agreed to in Ratspeak.
         consent: rest ? '' : null,
-        label: rest ? 'Continue' : '',
         next: prompt && setupOnIos() ? SETUP_AGREEMENT_IOS_NEXT : '',
         busy: prompt ? (setupOnIos() ? 'Turning on…' : 'Starting…') : '',
         // The first run goes back to the welcome's choice; nothing has been created yet.

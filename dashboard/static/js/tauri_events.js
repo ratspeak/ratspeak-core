@@ -71,9 +71,6 @@ RS.listen('stats_update', function(data) {
     var ifaces = (data.interface_stats && Array.isArray(data.interface_stats.interfaces)) ? data.interface_stats.interfaces : null;
     if (ifaces) {
         _anyInterfaceOnline = ifaces.some(function(i) { return i && i.online === true; });
-        if (_anyInterfaceOnline && typeof scheduleFirstRunTooltip === 'function') {
-            scheduleFirstRunTooltip(600);
-        }
     }
     if (typeof PeersCache !== 'undefined' && PeersCache) PeersCache.syncPathIndex(data.path_index_revision);
     // The one renderer owns rows, dots and the map.
@@ -307,9 +304,6 @@ RS.listen('hub_interfaces_update', function(data) {
         if (enabled === undefined || enabled === null) return true;
         return !/^(false|no|0|off)$/i.test(String(enabled).trim());
     }));
-    if (typeof updateFirstRunInterfaceHintGate === 'function') {
-        updateFirstRunInterfaceHintGate(data);
-    }
     if (typeof updateAutoToggle === 'function') updateAutoToggle();
     if (isViewActive('network')) {
         if (typeof applyNetworkInterfacePayload !== 'function' && typeof renderMergedConnections === 'function') {

@@ -70,9 +70,8 @@ app with the network or stops Android's service, and with the network already
 off closes the app at once. The tray has no switch here.
 
 `test_agreement.js` covers the first-run agreement: the kit's step
-(`RS.kit.agreement`: viewed marks, Agree waiting until each required document
-has been opened, `aria-disabled` with its status line, focus and a visible
-focus to the first row left on an early press, the waiting button's colours and
+(`RS.kit.agreement`: the documents to read and one tick, Continue
+`aria-disabled` until it, focus and a visible focus to the tick on an early press, the waiting button's colours and
 the focused row's summary in CSS, Back waiting out a save, saving and its
 failure, the update plan) and this app's use of it in the real setup view over
 `fixtures/mini_dom.js`, a small DOM kept byte-identical with the messenger's:

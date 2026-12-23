@@ -395,7 +395,7 @@ function hostClientRows(clients, nowSeconds) {
             visible: app.visible,
             meta: [
                 app.app_version ? 'v' + app.app_version : '',
-                app.visible ? 'Open' : 'Window closed',
+                app.visible ? 'Open' : 'In the background',
                 since ? 'Connected ' + since : ''
             ].filter(Boolean).join(' · ')
         };

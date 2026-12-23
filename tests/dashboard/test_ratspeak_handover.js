@@ -142,7 +142,6 @@ async function page(opts = {}) {
         activeIdentity: () => (opts.activeIdentity ? opts.activeIdentity() : { hash: RIVER, display_name: 'River' }),
         viewActiveRecoveryPhrase: () => { seen.phrase++; },
         supportsHardwareIdentities: () => true,
-        // Documents open in a sheet; closing it counts the document as viewed.
         _rsBuildSheet(options, onClose) {
             const overlay = doc.createElement('div');
             const sheet = {
@@ -177,13 +176,10 @@ async function page(opts = {}) {
             await time.advance(60);
         },
         async click(el) { assert.ok(el, 'nothing to click'); el.click(); await time.advance(600); },
-        async viewDocuments() {
-            for (const id of ['data', 'terms', 'privacy', 'guidelines']) {
-                $('#setup-step-agreement [data-agreement-doc="' + id + '"]').click();
-                await time.flush();
-                sheets[sheets.length - 1].dismiss();
-                await time.advance(60);
-            }
+        tickAgreement() {
+            const box = $('#setup-step-agreement [data-agreement-consent]');
+            box.checked = true;
+            box.dispatchEvent(makeEvent('change'));
         },
         sheet: () => $('.ui-modal.open .ui-dialog'),
         title: () => $('.ui-modal.open .ui-dialog-title').textContent,
@@ -277,7 +273,7 @@ test('Agree on the waiting welcome turns the network on and keeps the hand-over 
     const p = await page({ accepted: null, hostState: { state: 'absent', blocked: 'not_added' },
         handover: { staged: true, received: null, ratspeak_installed: true } });
     await p.click(p.$('#setup-ready-btn'));
-    await p.viewDocuments();
+    p.tickAgreement();
     assert.equal(p.$('#setup-step-agreement .ui-agreement-hint').textContent, 'Next, iOS asks to add Ratspeak Core’s VPN.');
     assert.equal(p.names().includes('host_start'), false);
     await p.click(p.$('#setup-step-agreement [data-agreement-agree]'));

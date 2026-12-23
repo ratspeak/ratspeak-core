@@ -19,7 +19,8 @@ changes that materially affect how an artifact is reproduced.
 - Ratspeak Core on iPhone handles busier networks, with hundreds of connections and thousands of destinations.
 - Unlocking on iPhone works no matter how busy the network is.
 - Photos and files attach right away after Ratspeak restarts.
-- If you already agreed to the policies in Ratspeak, Ratspeak Core asks only about “Your data”.
+- Agreeing to the policies takes one checkbox, and what you agreed to in Ratspeak isn’t asked again.
+- On phones, the “Tap and hold to announce” tip no longer floats over the app.
 
 ### Build and compatibility
 

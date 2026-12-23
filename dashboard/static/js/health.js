@@ -760,7 +760,6 @@ function clearNetworkInterfaceCaches(opts) {
         _renderConnectionsFromCache();
         if (typeof refreshConnectPublicServers === 'function') refreshConnectPublicServers(empty);
         if (typeof updateAutoToggle === 'function') updateAutoToggle();
-        if (typeof updateFirstRunInterfaceHintGate === 'function') updateFirstRunInterfaceHintGate(empty);
     }
 }
 

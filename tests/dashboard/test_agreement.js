@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// The first-run agreement: the shared kit step
-// (RS.kit.agreement: viewed marks, Agree waiting until every required document has been opened,
-// aria-disabled with its status line, focus and a visible focus to the first row left on an early press,
-// saving and its failure), and Ratspeak Core's use of it: "Your data" first of four, between the
-// welcome's choice and the chosen path, with Back and Escape to that choice; Before you continue and
-// Updated policies over a profile in use; titles focused on phones too; the record in this app's own
-// preferences; on iOS the step before the first Start, and Don't Allow's off step.
+// The first-run agreement: the shared kit step (RS.kit.agreement: the documents to read, one tick,
+// Continue aria-disabled until it, focus and a visible focus to the tick on an early press, saving and its
+// failure), and Ratspeak Core's use of it: "Your data" first of four, between the welcome's choice and the
+// chosen path, with Back and Escape to that choice; Before you continue and Updated policies over a profile
+// in use; titles focused on phones too; the record in this app's own preferences; on iOS the step before
+// the first Start, and Don't Allow's off step.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -69,6 +68,11 @@ const DOCS = [
     { id: 'guidelines', name: 'Community Guidelines', summary: 'How to treat people.', version: '2026-08-15', change: '' }
 ];
 
+function tick(box, on = true) {
+    box.checked = on;
+    box.dispatchEvent(makeEvent('change'));
+}
+
 // One step on a page, with a controllable open() and agree().
 function step(opts = {}) {
     const time = clock();
@@ -81,11 +85,11 @@ function step(opts = {}) {
         variant: 'first',
         rows: DOCS,
         lead: 'Ratspeak has no account and no tracking. These explain the rest.',
-        viewed: {},
+        kept: {},
         open(id) {
             seen.open.push(id);
             doc.getElementById('elsewhere').focus();
-            return new Promise(resolve => { closeSheet = shown => resolve(shown || [id]); });
+            return new Promise(resolve => { closeSheet = resolve; });
         },
         agree() { seen.agree++; return opts.agreeReply ? opts.agreeReply() : Promise.resolve(); },
         onBack() { seen.back++; }
@@ -98,7 +102,9 @@ function step(opts = {}) {
         button: () => $('[data-agreement-agree]'),
         hint: () => $('.ui-agreement-hint'),
         live: () => $('[data-agreement-live]').textContent,
-        close: async shown => { closeSheet(shown); await time.advance(60); },
+        close: async () => { closeSheet(); await time.advance(60); },
+        box: () => $('[data-agreement-consent]'),
+        tick: (on = true) => tick($('[data-agreement-consent]'), on),
         press: async target => { target.click(); await time.advance(60); }
     };
 }
@@ -139,50 +145,53 @@ test('the plan: no record asks for every document; a record asks only for newer 
     assert.equal(kit.agreement.updateLead(withData, ['data', 'terms']), '“Your data” and the Terms of Use changed.');
 });
 
-test('it starts waiting: open rings, Agree aria-disabled (never disabled), described by the status line', async () => {
+const CONSENT = 'I’m 18 or older, and I agree to the Terms of Use and Community Guidelines.';
+
+test('the documents are there to read, and one tick lets it continue', async () => {
     const s = step();
     assert.equal(s.$('h1').textContent, 'Before you start');
     assert.equal(s.$('h1').getAttribute('tabindex'), '-1');
     assert.equal(s.$('.solo-lead').textContent, 'Ratspeak has no account and no tracking. These explain the rest.');
     const list = s.$('.ui-agreement-docs');
     assert.equal(list.getAttribute('role'), 'list');
-    assert.equal(list.getAttribute('aria-label'), 'Before you agree, view each one');
+    assert.equal(list.getAttribute('aria-label'), 'Documents');
     same(list.querySelectorAll('[role="listitem"] > button').map(b => b.getAttribute('data-agreement-doc')), ['terms', 'privacy', 'guidelines'],
         'rows are buttons inside list items');
-    assert.equal(s.row('privacy').getAttribute('aria-label'), 'Privacy Policy, not viewed yet');
+    assert.equal(s.row('privacy').getAttribute('aria-label'), 'Privacy Policy');
     assert.equal(s.doc.getElementById(s.row('privacy').getAttribute('aria-describedby')).textContent, 'What leaves your device, and when.');
-    assert.equal(s.row('privacy').querySelector('.ui-agreement-mark').getAttribute('aria-hidden'), 'true');
-    assert.equal(s.row('privacy').querySelector('.ui-agreement-mark svg'), null, 'an open ring');
     assert.ok(s.row('privacy').querySelector('.chev'), 'a chevron: every document opens in the app');
-    const button = s.button();
-    assert.equal(button.textContent, 'Agree and continue');
-    assert.equal(button.getAttribute('aria-disabled'), 'true');
-    assert.equal(button.disabled, false, 'it stays focusable and pressable');
-    const described = button.getAttribute('aria-describedby').split(' ').map(id => s.doc.getElementById(id).textContent);
-    same(described, ['View each one to continue. 0 of 3 viewed.',
-        'By continuing, you confirm you’re 18 or older and agree to the Terms of Use and Community Guidelines.']);
-    assert.equal(s.hint().hidden, false);
+    assert.equal(s.$('label.ui-agreement-consent').textContent, CONSENT, 'the tick is named by its sentence');
+    assert.equal(s.box().hasAttribute('checked'), false, 'never ticked for them');
+    assert.equal(s.button().textContent, 'Continue');
+    assert.equal(s.button().getAttribute('aria-disabled'), 'true');
+    assert.equal(s.button().disabled, false, 'it stays focusable and pressable');
+    assert.equal(s.hint().hidden, true, 'nothing to explain yet');
     assert.equal(s.$('[data-agreement-back]'), null, 'no Back unless asked for');
+    s.tick();
+    assert.equal(s.button().hasAttribute('aria-disabled'), false, 'no document has to be opened');
+    assert.equal(s.handle.ready(), true);
+    s.tick(false);
+    assert.equal(s.button().getAttribute('aria-disabled'), 'true', 'cleared, it waits again');
+    s.tick();
+    await s.press(s.button());
+    assert.equal(s.seen.agree, 1);
+    same(s.seen.open, []);
 });
 
-test('a press while waiting moves focus to the first row left and says why; nothing is agreed', async () => {
+test('a press while waiting moves focus to the tick and says why; nothing is agreed', async () => {
     const s = step();
-    await s.press(s.row('terms'));
-    await s.close();
     await s.press(s.button());
     assert.equal(s.seen.agree, 0);
-    assert.equal(s.doc.activeElement, s.row('privacy'), 'the first unviewed row, not the first row');
-    assert.ok(s.row('privacy').classList.contains('is-focus'), 'a pointer or touch press sees where to go, not only a focus move');
-    assert.equal(s.row('terms').classList.contains('is-focus'), false);
-    assert.equal(s.live(), 'View each one to continue. 1 of 3 viewed.');
-    await s.press(s.button());
-    assert.equal(s.live(), 'View each one to continue. 1 of 3 viewed.', 'said again on another press');
-    assert.ok(s.row('privacy').classList.contains('is-focus'));
+    assert.equal(s.doc.activeElement, s.box());
+    assert.ok(s.box().parentNode.classList.contains('is-focus'), 'a pointer or touch press sees where to go, not only a focus move');
+    assert.equal(s.live(), 'Check the box to continue.');
+    assert.equal(s.hint().textContent, 'Check the box to continue.');
+    assert.equal(s.hint().hidden, false);
+    assert.equal(s.doc.getElementById(s.button().getAttribute('aria-describedby')), s.hint());
     s.doc.getElementById('elsewhere').focus();
-    assert.equal(s.row('privacy').classList.contains('is-focus'), false, 'until focus leaves the row');
-    await s.press(s.button());
-    await s.press(s.row('privacy'));
-    assert.equal(s.row('privacy').classList.contains('is-focus'), false, 'opening the row ends it');
+    assert.equal(s.box().parentNode.classList.contains('is-focus'), false, 'until focus leaves it');
+    s.tick();
+    assert.equal(s.hint().hidden, true);
 });
 
 test('the waiting button keeps its colour on hover and press; a focused or hovered row’s summary stays AA', async () => {
@@ -194,7 +203,7 @@ test('the waiting button keeps its colour on hover and press; a focused or hover
     };
     const waiting = rule('.ui-agreement .ui-btn[aria-disabled="true"]:is(:hover, .is-hover, :active, .is-press)');
     assert.match(waiting, /\{ background: var\(--b-bg\); \}/, 'the kit’s hover and press colours are for buttons that work');
-    const summary = rule('.ui-agreement-docs .ui-menu-item:is(:hover, .is-hover, :focus-visible, .is-focus) .lbl small');
+    const summary = rule('.ui-agreement-docs .ui-menu-item:is(:hover, .is-hover, :focus-visible) .lbl small');
     assert.match(summary, /color: var\(--text-secondary\)/, 'muted falls under 4.5:1 on the hover fill in some light themes');
     assert.ok(css.indexOf(summary) > css.indexOf('.ui-agreement-docs .ui-menu-item .lbl small { font-weight: 400; }'));
 });
@@ -202,7 +211,7 @@ test('the waiting button keeps its colour on hover and press; a focused or hover
 test('Back waits out a save in flight', async () => {
     let release;
     const s = step({ options: { back: true }, agreeReply: () => new Promise(resolve => { release = resolve; }) });
-    for (const id of ['terms', 'privacy', 'guidelines']) { await s.press(s.row(id)); await s.close(); }
+    s.tick();
     await s.press(s.button());
     await s.press(s.$('[data-agreement-back]'));
     assert.equal(s.seen.back, 0, 'the save carries on to its own next step');
@@ -212,64 +221,24 @@ test('Back waits out a save in flight', async () => {
     assert.equal(s.seen.back, 1);
 });
 
-test('opening a row marks it as its sheet closes, returns focus, and counts it', async () => {
+test('a closed document gives focus back to its row', async () => {
     const s = step();
-    await s.press(s.row('terms'));
-    same(s.seen.open, ['terms']);
-    assert.equal(s.row('terms').classList.contains('is-viewed'), false, 'the mark waits for the sheet to close');
-    await s.close();
-    assert.equal(s.row('terms').classList.contains('is-viewed'), true);
-    assert.ok(s.row('terms').querySelector('.ui-agreement-mark svg'), 'a filled check');
-    assert.equal(s.row('terms').getAttribute('aria-label'), 'Terms of Use, viewed');
-    assert.equal(s.hint().textContent, 'View each one to continue. 1 of 3 viewed.');
-    assert.equal(s.live(), 'Terms of Use viewed. 1 of 3.');
-    assert.equal(s.button().getAttribute('aria-disabled'), 'true');
-    // Focus had gone into the sheet; it comes back to the row only when nothing in the step holds it.
-    s.doc.body.focus();
     await s.press(s.row('privacy'));
+    same(s.seen.open, ['privacy']);
     s.doc.body.focus();
     await s.close();
-    assert.equal(s.doc.activeElement, s.row('privacy'), 'focus returns to the row the person came back to');
-    s.$('[data-agreement-live]').textContent = 'before';
-    await s.press(s.row('privacy'));
-    await s.close();
-    assert.equal(s.live(), 'before', 'opening a viewed row again says nothing');
+    assert.equal(s.doc.activeElement, s.row('privacy'));
+    assert.equal(s.button().getAttribute('aria-disabled'), 'true', 'reading is not agreeing');
 });
 
-test('a document opened from inside another counts; documents that are not rows do not', async () => {
-    const s = step();
-    await s.press(s.row('terms'));
-    await s.close(['terms', 'guidelines', 'support']);
-    assert.equal(s.row('guidelines').classList.contains('is-viewed'), true, 'the Guidelines link in the Terms');
-    assert.equal(s.hint().textContent, 'View each one to continue. 2 of 3 viewed.');
-    assert.equal(s.live(), 'Terms of Use viewed. 2 of 3.');
-    assert.equal(s.handle.viewed.support, undefined);
-});
-
-test('the last row turns the button primary in place and says so once; then Agree agrees', async () => {
-    const s = step();
-    for (const id of ['terms', 'privacy', 'guidelines']) {
-        await s.press(s.row(id));
-        await s.close();
-    }
-    assert.equal(s.live(), 'All viewed. You can agree now.');
-    assert.equal(s.button().hasAttribute('aria-disabled'), false);
-    assert.equal(s.hint().hidden, true, 'the status line goes away visually');
-    same(s.button().getAttribute('aria-describedby').split(' ').map(id => s.doc.getElementById(id).className), ['ui-agreement-consent'],
-        'ready, the button is described by the consent sentence alone');
-    assert.equal(s.handle.ready(), true);
-    await s.press(s.button());
-    assert.equal(s.seen.agree, 1);
-});
-
-test('saving: over 300 ms the button says Saving…; a failure shows its message and keeps the marks', async () => {
+test('saving: over 300 ms the button says Saving…; a failure shows its message and keeps the tick', async () => {
     let fail = true;
     let release;
     const s = step({ agreeReply: () => new Promise((resolve, reject) => { release = () => (fail ? reject(new Error('The disk is full.')) : resolve()); }) });
-    for (const id of ['terms', 'privacy', 'guidelines']) { await s.press(s.row(id)); await s.close(); }
+    s.tick();
     s.button().click();
     await s.time.advance(200);
-    assert.equal(s.button().textContent, 'Agree and continue', 'a quick save shows nothing');
+    assert.equal(s.button().textContent, 'Continue', 'a quick save shows nothing');
     s.button().click();
     await s.time.advance(150);
     assert.equal(s.seen.agree, 1, 'one save at a time');
@@ -278,12 +247,12 @@ test('saving: over 300 ms the button says Saving…; a failure shows its message
     assert.ok(s.button().querySelector('.ui-spin'));
     release();
     await s.time.flush();
-    assert.equal(s.button().textContent, 'Agree and continue');
+    assert.equal(s.button().textContent, 'Continue');
     assert.equal(s.$('.ui-error').hidden, false);
     assert.equal(s.$('.ui-error').textContent, 'The disk is full.');
     const parts = s.$('.ui-agreement').children;
-    assert.equal(parts.indexOf(s.$('.ui-error')), parts.indexOf(s.$('.ui-agreement-consent')) + 1, 'under the consent line');
-    assert.equal(s.row('guidelines').classList.contains('is-viewed'), true, 'the step and its marks stay');
+    assert.equal(parts.indexOf(s.$('.ui-error')), parts.indexOf(s.$('.ui-agreement-consent')) + 1, 'under the tick');
+    assert.equal(s.handle.ready(), true, 'the step and its tick stay');
     fail = false;
     s.button().click();
     release();
@@ -292,51 +261,39 @@ test('saving: over 300 ms the button says Saving…; a failure shows its message
     assert.equal(s.$('.ui-error').hidden, true);
 });
 
-test('Updated policies: only the changed document is marked and must be opened again', async () => {
-    const s = step({ options: { variant: 'update', required: ['privacy'], updated: ['privacy'], lead: 'x' } });
+test('Updated policies: the changed documents are tagged, and the tick is asked for again', async () => {
+    const s = step({ options: { variant: 'update', updated: ['privacy'], lead: 'x' } });
     assert.equal(s.$('h1').textContent, 'Updated policies');
-    assert.equal(s.row('terms').classList.contains('is-viewed'), true, 'the rest start checked');
-    assert.equal(s.row('terms').getAttribute('aria-label'), 'Terms of Use, viewed');
-    assert.equal(s.row('privacy').getAttribute('aria-label'), 'Privacy Policy, updated, not viewed yet');
+    assert.equal(s.row('privacy').getAttribute('aria-label'), 'Privacy Policy, updated');
     assert.equal(s.row('privacy').querySelector('.ui-tag').textContent, 'Updated');
     assert.equal(s.row('terms').querySelector('.ui-tag'), null);
-    assert.equal(s.hint().textContent, 'View the updated Privacy Policy to continue.');
-    await s.press(s.row('terms'));
-    await s.close();
-    assert.equal(s.button().getAttribute('aria-disabled'), 'true', 'opening another document does not count');
-    await s.press(s.row('privacy'));
-    await s.close();
+    assert.equal(s.button().getAttribute('aria-disabled'), 'true');
+    s.tick();
     assert.equal(s.button().hasAttribute('aria-disabled'), false);
-    assert.equal(s.live(), 'All viewed. You can agree now.');
 });
 
-test('an updated document named by its own phrase: “Your data” reads naturally', async () => {
-    const rows = [{ id: 'data', name: 'Your data', summary: 'A short summary for this app.', phrase: '“Your data”', version: '2026-11-21' }].concat(DOCS);
-    const s = step({ options: { variant: 'update', rows, required: ['data'], updated: ['data'], lead: 'x' } });
-    assert.equal(s.hint().textContent, 'View “Your data” again to continue.');
-    assert.equal(s.row('data').getAttribute('aria-label'), 'Your data, updated, not viewed yet');
+test('with nothing to agree to there is no tick, and it continues at once', async () => {
+    const s = step({ options: { variant: 'rest', rows: [DOCS[1]], consent: '' } });
+    assert.equal(s.box(), null);
+    assert.equal(s.button().hasAttribute('aria-disabled'), false);
+    await s.press(s.button());
+    assert.equal(s.seen.agree, 1);
 });
 
-test('one required document that is not an update is named; the ready line takes the status line’s place', async () => {
-    const s = step({ options: { required: ['guidelines'], next: 'Next, iOS asks to add Ratspeak Core’s VPN.' } });
-    assert.equal(s.hint().textContent, 'View “Community Guidelines” to continue.');
-    await s.press(s.row('guidelines'));
-    await s.close();
+test('the ready line shows once it can continue', async () => {
+    const s = step({ options: { next: 'Next, iOS asks to add Ratspeak Core’s VPN.' } });
+    assert.equal(s.hint().hidden, true);
+    s.tick();
     assert.equal(s.hint().textContent, 'Next, iOS asks to add Ratspeak Core’s VPN.');
     assert.equal(s.hint().hidden, false);
-    same(s.button().getAttribute('aria-describedby').split(' ').map(id => s.doc.getElementById(id).textContent),
-        ['By continuing, you confirm you’re 18 or older and agree to the Terms of Use and Community Guidelines.',
-            'Next, iOS asks to add Ratspeak Core’s VPN.']);
 });
 
-test('marks last for the step: a new render with the same record of views keeps them', async () => {
-    const viewed = {};
-    const first = step({ options: { viewed } });
-    await first.press(first.row('terms'));
-    await first.close();
-    const again = step({ options: { viewed, back: true, titleId: 'welcome-step-title', titleClass: 'welcome-title' } });
-    assert.equal(again.row('terms').classList.contains('is-viewed'), true);
-    assert.equal(again.hint().textContent, 'View each one to continue. 1 of 3 viewed.');
+test('the tick lasts for the step: a new render with the same record keeps it', async () => {
+    const kept = {};
+    step({ options: { kept } }).tick();
+    const again = step({ options: { kept, back: true, titleId: 'welcome-step-title', titleClass: 'welcome-title' } });
+    assert.equal(again.box().hasAttribute('checked'), true);
+    assert.equal(again.button().hasAttribute('aria-disabled'), false);
     assert.ok(again.$('h1#welcome-step-title.welcome-title'));
     await again.press(again.$('[data-agreement-back]'));
     assert.equal(again.seen.back, 1);
@@ -484,7 +441,8 @@ function network(opts = {}) {
             sheets[sheets.length - 1].dismiss();
             await time.advance(60);
         },
-        async viewAll() { for (const id of ['data', 'terms', 'privacy', 'guidelines']) await n.view(id); }
+        tick: (on) => tick($('#setup-step-agreement [data-agreement-consent]'), on),
+        ticked: () => $('#setup-step-agreement [data-agreement-consent]').hasAttribute('checked')
     };
     return n;
     }
@@ -504,15 +462,14 @@ test('Ratspeak Core: Create passes through the agreement, "Your data" first of f
     same(n.doc.querySelectorAll('#setup-step-agreement [data-agreement-doc]').map(b => b.getAttribute('data-agreement-doc')),
         ['data', 'terms', 'privacy', 'guidelines']);
     assert.equal(n.$('#setup-step-agreement .lbl small').textContent, 'A short summary for this app.');
-    assert.equal(n.$('#setup-step-agreement .ui-agreement-hint').textContent, 'View each one to continue. 0 of 4 viewed.');
     assert.ok(n.back(), 'Back on the first run, to the welcome’s choice');
-    // An early press goes to "Your data".
+    // An early press goes to the tick.
     await n.click(n.agreeButton());
-    assert.equal(n.doc.activeElement, n.row('data'));
+    assert.equal(n.doc.activeElement, n.$('#setup-step-agreement [data-agreement-consent]'));
     assert.equal(n.names().includes('accept_agreement'), false);
     await n.view('data');
     assert.equal(n.sheets[0].title.textContent, 'Your data');
-    await n.viewAll();
+    n.tick();
     assert.equal(n.agreeButton().hasAttribute('aria-disabled'), false);
     await n.click(n.agreeButton());
     const accept = n.calls.find(c => c.name === 'accept_agreement');
@@ -521,17 +478,17 @@ test('Ratspeak Core: Create passes through the agreement, "Your data" first of f
     same(n.visible(), ['setup-step-generating']);
 });
 
-test('Ratspeak Core: Back and Escape return to the welcome’s choice, create nothing, and keep the marks', async () => {
+test('Ratspeak Core: Back and Escape return to the welcome’s choice, create nothing, and keep the tick', async () => {
     const n = await network();
     await n.time.advance(600);
     await n.click(n.$('#setup-generate-btn'));
-    await n.view('data');
+    n.tick();
     await n.click(n.back());
     same(n.visible(), ['setup-step-1'], 'a mistaken Create can go back');
     assert.equal(n.doc.activeElement, n.$('#setup-welcome-title'));
     await n.click(n.$('#setup-import-identity-btn'));
     same(n.visible(), ['setup-step-agreement']);
-    assert.ok(n.row('data').classList.contains('is-viewed'), 'marks last for the step');
+    assert.equal(n.ticked(), true, 'the tick lasts for the step');
     // Escape belongs to an open document first.
     n.row('terms').click();
     await n.time.flush();
@@ -545,7 +502,6 @@ test('Ratspeak Core: Back and Escape return to the welcome’s choice, create no
     assert.equal(n.seen.imports + n.seen.hardware, 0);
     // The choice made after Back is the one that runs.
     await n.click(n.$('#setup-hardware-key-btn'));
-    await n.viewAll();
     await n.click(n.agreeButton());
     assert.equal(n.seen.hardware, 1);
     assert.equal(n.seen.imports, 0);
@@ -558,7 +514,7 @@ test('Ratspeak Core: Restore and a hardware key open their dialogs over the welc
         await n.click(n.$(button));
         same(n.visible(), ['setup-step-agreement']);
         assert.equal(n.seen[count], 0);
-        await n.viewAll();
+        n.tick();
         await n.click(n.agreeButton());
         same(n.visible(), ['setup-step-1']);
         assert.equal(n.seen[count], 1);
@@ -577,12 +533,11 @@ test('Ratspeak Core: a save that fails keeps the step and says why', async () =>
     const n = await network({ replies: { accept_agreement: () => { throw new Error('Could not save the preference: read-only'); } } });
     await n.time.advance(600);
     await n.click(n.$('#setup-generate-btn'));
-    await n.viewAll();
+    n.tick();
     await n.click(n.agreeButton());
     same(n.visible(), ['setup-step-agreement']);
     assert.equal(n.$('#setup-step-agreement .ui-error').textContent, 'Could not save the preference: read-only');
     assert.equal(n.names().includes('api_setup_complete'), false);
-    assert.equal(n.row('guidelines').classList.contains('is-viewed'), true);
 });
 
 test('Ratspeak Core: a profile in use without an acceptance waits on Before you continue', async () => {
@@ -608,7 +563,7 @@ test('Ratspeak Core: a profile in use without an acceptance waits on Before you 
     assert.ok(n.sheets[2].body.innerHTML.includes('What changed'), 'the Guidelines now name both apps');
     await n.view('data');
     assert.ok(n.sheets[3].body.innerHTML.includes('What changed'), '"Your data" now names the app and its VPN');
-    await n.viewAll();
+    n.tick();
     await n.click(n.agreeButton());
     assert.equal(n.seen.reloads, 1);
     same(n.accepted().documents, CURRENT);
@@ -616,19 +571,19 @@ test('Ratspeak Core: a profile in use without an acceptance waits on Before you 
     assert.equal(n.context.takeHeldAgreementRoute(), null, 'once');
 });
 
-test('Ratspeak Core: Updated policies asks only for the changed document, with what changed', async () => {
+test('Ratspeak Core: Updated policies tags only the changed document, with what changed', async () => {
     const n = await network({ needsSetup: false, accepted: { documents: Object.assign({}, CURRENT, { privacy: '2026-08-15' }), at: 1 } });
     await n.time.advance(600);
     assert.equal(n.$('#setup-step-agreement h1').textContent, 'Updated policies');
     assert.equal(n.$('#setup-step-agreement .solo-lead').textContent,
         'The Privacy Policy changed on November 29, 2026. It now covers the camera, the public map, and update checks.');
-    assert.equal(n.$('#setup-step-agreement .ui-agreement-hint').textContent, 'View the updated Privacy Policy to continue.');
     assert.equal(n.back(), null);
-    assert.equal(n.row('data').classList.contains('is-viewed'), true);
+    same(n.doc.querySelectorAll('#setup-step-agreement .ui-tag').map(t => t.textContent), ['Updated']);
     await n.view('data');
     assert.equal(n.sheets[0].body.innerHTML.includes('What changed'), false);
     await n.view('privacy');
     assert.ok(n.sheets[1].body.innerHTML.includes('<strong>What changed:</strong>'));
+    n.tick();
     await n.click(n.agreeButton());
     same(n.accepted().documents, CURRENT, 'every document’s current version');
     assert.equal(n.seen.reloads, 1);
@@ -645,10 +600,8 @@ test('Ratspeak Core: what was agreed to in Ratspeak is not asked again; "Your da
     same(n.doc.querySelectorAll('#setup-step-agreement [data-agreement-doc]').map(b => b.getAttribute('data-agreement-doc')), ['data']);
     assert.equal(n.$('#setup-step-agreement .ui-agreement-consent'), null);
     assert.equal(n.$('#setup-step-agreement .ui-tag'), null);
-    assert.equal(n.$('#setup-step-agreement .ui-agreement-hint').textContent, 'View “Your data” to continue.');
     assert.equal(n.agreeButton().textContent, 'Continue');
     assert.ok(n.back());
-    await n.view('data');
     await n.click(n.agreeButton());
     same(n.accepted().documents, CURRENT, 'all four, as this app’s own');
     same(n.visible(), ['setup-step-generating']);
@@ -684,7 +637,7 @@ test('Ratspeak Core on a phone: the agreement and the off step take focus to the
     const ios = await network({ phone: true, ios: true, hostState: { state: 'absent', blocked: 'not_added' } });
     await ios.time.advance(600);
     await ios.click(ios.$('#setup-generate-btn'));
-    await ios.viewAll();
+    ios.tick();
     await ios.click(ios.agreeButton());
     ios.emit({ state: 'absent' });
     ios.emit({ state: 'absent', blocked: 'not_added' });
@@ -708,7 +661,7 @@ test('Ratspeak Core on iOS: the welcome and the step draw without a host; Start 
     assert.equal(n.names().includes('api_setup_status'), false, 'no host to ask');
     await n.click(n.$('#setup-generate-btn'));
     same(n.visible(), ['setup-step-agreement']);
-    await n.viewAll();
+    n.tick();
     assert.equal(n.$('#setup-step-agreement .ui-agreement-hint').textContent, 'Next, iOS asks to add Ratspeak Core’s VPN.');
     assert.equal(n.names().includes('host_start'), false, 'never a Start before the record');
     await n.click(n.agreeButton());
@@ -769,7 +722,7 @@ test('Ratspeak Core on iOS: a prompt that never answers still lands on Turn on, 
     const n = await network({ ios: true, hostState: { state: 'absent', blocked: 'not_added' } });
     await n.time.advance(600);
     await n.click(n.$('#setup-generate-btn'));
-    await n.viewAll();
+    n.tick();
     await n.click(n.agreeButton());
     n.emit({ state: 'absent', blocked: 'not_added' });
     await n.time.advance(5000);

@@ -335,17 +335,15 @@ assert.strictEqual(legal.documents.privacy.changes.lead, 'It now covers the came
 
 
 // "What changed" opens on top only of the documents asked for: a plain paragraph between the date and
-// the introduction. Every document shown is reported.
-const shown = [];
+// the introduction.
 let closed = 0;
-legal.open('privacy', { changed: ['privacy'], onView: id => shown.push(id), onClose: () => closed++ });
+legal.open('privacy', { changed: ['privacy'], onClose: () => closed++ });
 const changedArticle = article2();
 assert.deepStrictEqual(shape(changedArticle.innerHTML).top.slice(0, 3).map(n => n.cls),
     ['rs-legal-effective', 'rs-legal-changes', 'rs-legal-intro'], 'date, what changed, introduction');
 assert(changedArticle.innerHTML.includes('</time></p><p class="rs-legal-changes"><strong>What changed:</strong> This version says when the apps use the camera'));
 changedArticle.listeners.click({ preventDefault() {}, target: { closest: sel => (sel === '[data-legal-document]' ? { getAttribute: () => 'guidelines' } : null) } });
 assert(!changedArticle.innerHTML.includes('What changed'), 'only the changed document carries it');
-assert.deepStrictEqual(shown, ['privacy', 'guidelines'], 'a document opened from another counts as shown');
 builtSheet.footer.children[1].listeners.click();
 assert.strictEqual(closed, 1);
 legal.open('privacy');

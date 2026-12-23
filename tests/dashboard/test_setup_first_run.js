@@ -262,17 +262,18 @@ async function runtimeStarts(w) {
     await w.emit(w.identityState());
 }
 
+function tickAgreement(p) {
+    const box = p.$('#setup-step-agreement [data-agreement-consent]');
+    box.checked = true;
+    box.dispatchEvent(makeEvent('change'));
+}
+
 test('iOS: the page after Allow reads its setup status before it shows anything; one it could not read is asked again', async () => {
     const w = world({ ios: true, accepted: null, state: { state: 'absent', blocked: 'not_added' } });
     const welcome = await boot(w);
     same(welcome.visible(), ['setup-step-1']);
     await welcome.click(welcome.$('#setup-generate-btn'));
-    for (const id of ['data', 'terms', 'privacy', 'guidelines']) {
-        welcome.$('#setup-step-agreement [data-agreement-doc="' + id + '"]').click();
-        await w.time.flush();
-        welcome.sheets[welcome.sheets.length - 1].dismiss();
-        await w.time.advance(60);
-    }
+    tickAgreement(welcome);
     await welcome.click(welcome.$('#setup-step-agreement [data-agreement-agree]'));
     assert.equal(w.session.ratspeak_setup_path, 'create');
     // iOS asks, Allow, the tunnel starts its host.
@@ -354,13 +355,8 @@ test('the start screen is never reloaded under: the runtime’s start ends with 
 // ---- Android: Ratspeak Core runs no host before its own agreement ----
 
 async function agreeOnTheStep(w, p) {
-    for (const id of ['data', 'terms', 'privacy', 'guidelines']) {
-        p.$('#setup-step-agreement [data-agreement-doc="' + id + '"]').click();
-        await w.time.flush();
-        p.sheets[p.sheets.length - 1].dismiss();
-        await w.time.advance(60);
-    }
-    assert.ok(!p.$('#setup-step-agreement').textContent.includes('VPN'), 'no iOS line once every document is viewed');
+    tickAgreement(p);
+    assert.ok(!p.$('#setup-step-agreement').textContent.includes('VPN'), 'no iOS line once it can continue');
     await p.click(p.$('#setup-step-agreement [data-agreement-agree]'));
 }
 

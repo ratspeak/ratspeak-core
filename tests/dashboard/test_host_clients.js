@@ -101,10 +101,10 @@ async function main() {
         id: 'msg-early', kind: 'messenger', name: 'Ratspeak', current: false, visible: true,
         meta: 'v1.0.30 · Open · Connected 1d ago'
     });
-    assert.strictEqual(rows[1].meta, 'v1.0.31 · Window closed · Connected 2h ago');
+    assert.strictEqual(rows[1].meta, 'v1.0.31 · In the background · Connected 2h ago');
     assert.strictEqual(rows[2].name, 'Ratspeak Core');
     assert.strictEqual(rows[2].current, true, 'the network app marks itself');
-    assert.strictEqual(rows[3].meta, 'Window closed · Connected 30s ago',
+    assert.strictEqual(rows[3].meta, 'In the background · Connected 30s ago',
         'missing versions are omitted rather than shown blank');
     var merged = plain(c.hostClientRows([
         { id: 'window', kind: 'messenger', app_version: '1.1.0', visible: true, connected_at: NOW - 60 },
@@ -115,7 +115,7 @@ async function main() {
         meta: 'v1.1.0 · Open · Connected 10m ago'
     }], 'one app with two connections is one row, open if either is, since its first');
     assert.strictEqual(plain(c.hostClientRows([{ id: 'x', kind: 'third_party', connected_at: 0 }], NOW))[0].meta,
-        'Window closed', 'an unknown connection time is omitted');
+        'In the background', 'an unknown connection time is omitted');
     assert.deepStrictEqual(plain(c.hostClientRows(null, NOW)), []);
     assert.deepStrictEqual(Object.keys(c.HOST_CLIENT_NAMES).sort(), plain(c.HOST_CLIENT_KINDS).sort(),
         'every client kind needs a display name');

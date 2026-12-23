@@ -1886,7 +1886,6 @@ function handleManualAnnounceResult(data) {
 
     if (data.success) {
         _lastAnnounceTime = Date.now();
-        window.dispatchEvent(new CustomEvent('ratspeak-manual-announce-result', { detail: data }));
         var alreadyQueued = data.disposition === 'already_queued' || data.disposition === 'deferred';
         // A stamp still being made holds the announce: no success until it leaves.
         var held = announceStampWorking();
@@ -1984,7 +1983,6 @@ function confirmDangerAction(action, onClose) {
             .then(function() {
                 // As a fresh install: the next run asks for the agreement, which also introduces iOS's VPN prompt.
                 RS.invoke('forget_agreement').catch(function() {});
-                if (typeof clearFirstRunAnnounceHintDone === 'function') clearFirstRunAnnounceHintDone();
                 if (RS.appearance) {
                     RS.appearance.commit(
                         RS.appearance.DEFAULT_FAMILY,
