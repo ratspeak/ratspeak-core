@@ -2275,7 +2275,7 @@ pub async fn prepare_image_attachment_stage(
                 ),
                 ImageAttachmentError::TooLarge => AppError::new(
                     "attachment_image_too_large",
-                    "This image is too large to resize safely",
+                    "This image is too large to resize",
                 ),
                 ImageAttachmentError::CannotMeetProfile => AppError::new(
                     "attachment_image_profile_failed",

@@ -16,10 +16,13 @@ use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageRead
 use thiserror::Error;
 
 pub const IMAGE_SIZE_PROMPT_BYTES: usize = 1_000_000;
-pub const IMAGE_MAX_PIXELS: u64 = 16_000_000;
-pub const IMAGE_MAX_EDGE: u32 = 8_192;
+/// A 48-megapixel photo or a full iPhone panorama fits, to be made smaller.
+pub const IMAGE_MAX_PIXELS: u64 = 64_000_000;
+pub const IMAGE_MAX_EDGE: u32 = 32_768;
+/// The largest that goes out at its own size.
+pub const IMAGE_ACTUAL_MAX_PIXELS: u64 = 16_000_000;
 pub const IMAGE_PREVIEW_MAX_EDGE: u32 = 192;
-const IMAGE_DECODE_MAX_ALLOC_BYTES: u64 = 192 * 1024 * 1024;
+const IMAGE_DECODE_MAX_ALLOC_BYTES: u64 = IMAGE_MAX_PIXELS * 4;
 const IMAGE_PREVIEW_MAX_BYTES: usize = 256 * 1024;
 const MAX_ENCODE_ATTEMPTS: usize = 6;
 
@@ -206,6 +209,7 @@ pub fn image_size_options(
         ImageSizeProfile::Actual,
     ]
     .into_iter()
+    .filter(|profile| *profile != ImageSizeProfile::Actual || actual_size_fits(width, height))
     .map(|profile| ImageSizeOption {
         profile,
         label: profile.label().to_string(),
@@ -217,6 +221,10 @@ pub fn image_size_options(
         unavailable_reason: None,
     })
     .collect()
+}
+
+fn actual_size_fits(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) <= IMAGE_ACTUAL_MAX_PIXELS
 }
 
 pub fn estimate_profile_bytes(
@@ -268,6 +276,14 @@ pub fn prepare_image_attachment(
         ImageAttachmentDisposition::TooLarge => return Err(ImageAttachmentError::TooLarge),
         ImageAttachmentDisposition::Unsupported => return Err(ImageAttachmentError::Unsupported),
     }
+    if profile == ImageSizeProfile::Actual
+        && !inspection
+            .width
+            .zip(inspection.height)
+            .is_some_and(|(width, height)| actual_size_fits(width, height))
+    {
+        return Err(ImageAttachmentError::OutputTooLarge);
+    }
     let format = image_format_from_name(
         inspection
             .format
@@ -288,6 +304,13 @@ pub fn prepare_image_attachment(
     } else {
         DynamicImage::ImageRgb8(decoded.into_rgb8())
     };
+    // Averaged down to twice the target first: the sharper resize below, and a
+    // rotation, would each need as much memory again as the whole photo.
+    if let Some(edge) = profile.max_edge().map(|edge| edge * 2)
+        && original.width().max(original.height()) > edge
+    {
+        original = original.thumbnail(edge, edge);
+    }
     original.apply_orientation(orientation);
 
     let output_format = output_format_for(format, source_has_alpha);
@@ -604,7 +627,7 @@ fn webp_has_animation(path: &Path) -> std::io::Result<bool> {
 mod tests {
     use super::*;
     use image::codecs::gif::GifEncoder;
-    use image::{Delay, Frame, ImageBuffer, Rgb, Rgba};
+    use image::{Delay, Frame, ImageBuffer, Luma, Rgb, Rgba};
     use tempfile::TempDir;
 
     fn fixture_png(path: &Path, width: u32, height: u32, alpha: u8) {
@@ -657,6 +680,30 @@ mod tests {
         assert!(options[2].estimated_bytes <= 2_000_000);
         assert_eq!(options[3].estimated_bytes, 6_000_000);
         assert!(options[1].recommended);
+    }
+
+    // An iPhone's largest photo and panorama.
+    const _: () = assert!(8_064 * 6_048 <= IMAGE_MAX_PIXELS && 16_382 * 3_862 <= IMAGE_MAX_PIXELS);
+
+    #[test]
+    fn a_photo_too_large_for_its_own_size_is_made_smaller_and_turned_upright() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("photo.jpg");
+        let output = dir.path().join("prepared");
+        let flat = DynamicImage::ImageLuma8(ImageBuffer::from_pixel(9_600, 1_700, Luma([90])));
+        encode_image_to_path(&flat, &source, OutputFormat::Jpeg, 60).unwrap();
+        add_exif_orientation(&source, 6);
+        let inspection = inspect_image_attachment(&source).unwrap();
+        assert_eq!(inspection.disposition, ImageAttachmentDisposition::Still);
+        assert_eq!(inspection.options.len(), 3, "no actual size");
+        let prepare =
+            |profile| prepare_image_attachment(&source, &output, "photo.jpg", profile, 1_000_000);
+        let small = prepare(ImageSizeProfile::Small).unwrap();
+        assert_eq!((small.width, small.height), (170, 960));
+        assert!(matches!(
+            prepare(ImageSizeProfile::Actual),
+            Err(ImageAttachmentError::OutputTooLarge)
+        ));
     }
 
     #[test]
