@@ -259,6 +259,7 @@ pub fn adoption_info(state: &AppState) -> serde_json::Value {
         "at": record.at,
         "copy_until": record.copy.is_some().then_some(record.keep_until),
         "notice": !seen,
+        "rebuilt": record.rebuilt,
     })
 }
 

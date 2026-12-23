@@ -267,6 +267,113 @@ fn a_damaged_index_is_rebuilt_and_every_row_is_kept() {
     assert_eq!(db::kept_counts(&saved).unwrap(), tables);
 }
 
+/// Messages on many pages, some of them torn, as a bug in 1.x's SQLite could
+/// leave them. The messages there were before.
+fn damage_the_messages(root: &Path) -> i64 {
+    use std::io::{Seek, SeekFrom, Write};
+    let path = root.join(".ratspeak/ratspeak.db");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TEMP TABLE one AS SELECT * FROM messages LIMIT 1;
+         CREATE TEMP TABLE n AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+             SELECT i FROM n;",
+    )
+    .unwrap();
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('messages')")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let values = columns
+        .iter()
+        .map(|name| match name.as_str() {
+            "id" => "'copy' || i".to_owned(),
+            name => name.to_owned(),
+        })
+        .collect::<Vec<_>>();
+    conn.execute(
+        &format!(
+            "INSERT INTO messages ({}) SELECT {} FROM temp.one, temp.n",
+            columns.join(", "),
+            values.join(", ")
+        ),
+        [],
+    )
+    .unwrap();
+    let messages = db::kept_counts(&conn).unwrap().messages;
+    let pages: Vec<i64> = conn
+        .prepare("SELECT pageno FROM dbstat WHERE name = 'messages' AND pagetype = 'leaf'")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    drop(conn);
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    for page in [pages[3], pages[pages.len() / 2]] {
+        file.seek(SeekFrom::Start((page as u64 - 1) * 4096))
+            .unwrap();
+        file.write_all(&[0xa5; 4096]).unwrap();
+    }
+    messages
+}
+
+#[test]
+fn a_damaged_database_is_adopted_with_everything_that_still_reads() {
+    let root = production_profile();
+    let had = damage_the_messages(root.path());
+    let damaged = db_bytes(root.path());
+    let record = adopt(root.path(), &mut no_progress())
+        .unwrap()
+        .expect("a damaged 1.x profile is adopted");
+    let conn = Connection::open(root.path().join(".ratspeak/ratspeak.db")).unwrap();
+    assert!(db::integrity_ok(&conn).unwrap());
+    assert_eq!(version(root.path()), db::SCHEMA_VERSION);
+    let kept = db::kept_counts(&conn).unwrap();
+    assert_eq!((kept.identities, kept.contacts), (2, 1));
+    let lost = u64::try_from(had - kept.messages).unwrap();
+    assert!((1..200).contains(&lost), "{lost}");
+    assert_eq!(
+        record.rebuilt,
+        Some(Rebuilt {
+            lost_messages: Some(lost),
+            lost_contacts: Some(0)
+        })
+    );
+    assert_eq!(super::record(root.path()), Some(record));
+    let dir = root.path().join(".ratspeak");
+    assert!(!dir.join(STAGED_FILE).exists());
+    assert_eq!(
+        std::fs::read(dir.join(COPY_DIR).join(DAMAGED_FILE)).unwrap(),
+        damaged,
+        "the original is kept with the copy"
+    );
+}
+
+#[test]
+fn a_damaged_database_that_cannot_be_updated_stays_as_it_was() {
+    let root = production_profile();
+    damage_the_messages(root.path());
+    Connection::open(root.path().join(".ratspeak/ratspeak.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER lose_one AFTER UPDATE ON schema_version
+             BEGIN DELETE FROM messages WHERE rowid = (SELECT MIN(rowid) FROM messages); END;
+             PRAGMA wal_checkpoint(TRUNCATE);",
+        )
+        .unwrap();
+    let before = db_bytes(root.path());
+    let error = adopt(root.path(), &mut no_progress()).unwrap_err();
+    assert!(error.to_string().contains("rows changed"), "{error}");
+    assert!(db_bytes(root.path()) == before, "nothing changed");
+    // The next try starts over.
+    assert!(adopt(root.path(), &mut no_progress()).is_err());
+}
+
 #[test]
 fn an_update_that_loses_rows_is_rolled_back() {
     let root = production_profile();

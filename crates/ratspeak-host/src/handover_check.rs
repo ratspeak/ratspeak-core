@@ -45,7 +45,7 @@ pub struct KeptFile {
 pub enum CheckError {
     /// A newer Ratspeak wrote it; this build must not open it.
     Newer,
-    /// It does not open, or fails `PRAGMA integrity_check` even reindexed.
+    /// It does not open, and cannot be rebuilt from what still reads.
     Damaged(String),
     /// The device's keystore did not answer; the next try may do.
     KeystoreUnavailable,
@@ -101,10 +101,14 @@ pub fn summarize(root: &Path, integrity: bool) -> Result<Summary, CheckError> {
     let conn = db::cipher::open(&path).map_err(|error| damaged(&error))?;
     conn.busy_timeout(std::time::Duration::from_secs(30))
         .map_err(|error| damaged(&error))?;
-    // The copy is this host's own: an index 1.x never checked is rebuilt in it.
-    if integrity && !db::db::integrity_ok_after_reindex(&conn).map_err(|error| damaged(&error))? {
-        return Err(CheckError::Damaged("integrity_check failed".into()));
-    }
+    // The copy is this host's own: an index 1.x never checked is rebuilt in
+    // it, and a damaged database from what still reads.
+    let conn = if integrity && !db::db::integrity_ok_after_reindex(&conn).unwrap_or(false) {
+        drop(conn);
+        db::salvage::rebuild_in_place(&path).map_err(|error| damaged(&error))?
+    } else {
+        conn
+    };
     let schema = db::db::stored_version(&conn)
         .map_err(|error| damaged(&error))?
         .unwrap_or(0);

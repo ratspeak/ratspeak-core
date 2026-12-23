@@ -2970,7 +2970,7 @@ fn get_column_names(conn: &Connection, table: &str) -> Result<Vec<String>, rusql
     Ok(cols)
 }
 
-fn table_exists(conn: &Connection, table: &str) -> Result<bool, rusqlite::Error> {
+pub(crate) fn table_exists(conn: &Connection, table: &str) -> Result<bool, rusqlite::Error> {
     conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
         params![table],

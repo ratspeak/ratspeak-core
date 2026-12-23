@@ -83,7 +83,7 @@ fn a_copy_from_a_newer_ratspeak_is_refused_unopened() {
 }
 
 #[test]
-fn a_copy_whose_index_misses_rows_is_rebuilt_and_one_with_a_damaged_table_refused() {
+fn a_copy_with_a_damaged_index_or_table_is_rebuilt_from_what_reads() {
     let root = tempfile::tempdir().unwrap();
     production_profile(root.path());
     let db = root.path().join(".ratspeak/ratspeak.db");
@@ -135,15 +135,24 @@ fn a_copy_whose_index_misses_rows_is_rebuilt_and_one_with_a_damaged_table_refuse
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
         .unwrap();
     drop(conn);
-    // A table's own page torn: no rebuild makes it whole.
+    let before = handover_check::summarize(root.path(), false).unwrap();
+    // A table's own page torn: only what was on it is lost.
     use std::io::{Seek, SeekFrom, Write};
     let mut file = std::fs::OpenOptions::new().write(true).open(&db).unwrap();
     file.seek(SeekFrom::Start(((table - 1) * size) as u64))
         .unwrap();
     file.write_all(&vec![0xa5; size as usize]).unwrap();
     drop(file);
-    assert!(matches!(
+    assert_eq!(
         handover_check::summarize(root.path(), true),
-        Err(CheckError::Damaged(_))
-    ));
+        Ok(before.clone())
+    );
+    let lost = ratspeak_host::db::adoption::adopt(root.path(), &mut |_| {})
+        .unwrap()
+        .and_then(|record| record.rebuilt)
+        .expect("the record says it was rebuilt");
+    assert_eq!((lost.lost_messages, lost.lost_contacts), (Some(0), Some(0)));
+    // Nothing a database could be read from.
+    std::fs::write(&db, vec![0xa5; 8192]).unwrap();
+    assert!(handover_check::summarize(root.path(), true).is_err());
 }

@@ -2,7 +2,9 @@
 //! schema space. It finishes or changes nothing: free space is checked first,
 //! a copy is taken and verified, every step runs in one transaction that
 //! commits only after its own checks, and a result that fails its read-back
-//! is replaced by the copy. The caller holds the profile's owner lock.
+//! is replaced by the copy. A damaged database is rebuilt into the copy from
+//! what still reads, and updated beside the original, which is replaced last.
+//! The caller holds the profile's owner lock.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -13,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cipher;
 use crate::db::{self, KeptCounts};
+use crate::salvage::{self, Rebuilt};
 
 /// The first Ratspeak 2 schema. Anything below it is 1.x data.
 pub const FIRST_2X_SCHEMA: i64 = 100;
@@ -25,6 +28,9 @@ pub const COPY_DIR: &str = "backups/before-2";
 /// How long the copy is kept after a verified adoption.
 pub const KEEP_COPY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const PARTIAL_COPY_DIR: &str = "backups/before-2.partial";
+/// The damaged original beside its rebuilt copy.
+const DAMAGED_FILE: &str = "ratspeak.damaged.db";
+const STAGED_FILE: &str = "ratspeak.db.restoring";
 const SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 /// Identity folders that hold media or caches, which nothing here changes.
 const UNCOPIED: [&str; 2] = ["files", "cache"];
@@ -97,6 +103,9 @@ pub struct AdoptionRecord {
     pub copy: Option<String>,
     /// Unix seconds after which the copy is removed.
     pub keep_until: u64,
+    /// Set when the 1.x database was damaged and rebuilt from what still read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebuilt: Option<Rebuilt>,
 }
 
 fn app_dir(data_root: &Path) -> PathBuf {
@@ -229,8 +238,8 @@ pub fn space_needed(data_root: &Path) -> io::Result<u64> {
     Ok(database * 22 / 10 + identities + SPACE_MARGIN)
 }
 
-fn open_profile_db(data_root: &Path) -> rusqlite::Result<Connection> {
-    let conn = cipher::open(db_path(data_root))?;
+fn open_to_update(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = cipher::open(path)?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA foreign_keys=ON;
@@ -316,10 +325,20 @@ fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
     sync_dir(path.parent().unwrap_or(Path::new(".")))
 }
 
+/// What the copy says of the 1.x database.
+struct Saved {
+    /// The counts the update must keep.
+    counts: KeptCounts,
+    /// Its indexes need rebuilding.
+    reindex: bool,
+    /// It was damaged: the copy holds what still read.
+    rebuilt: Option<Rebuilt>,
+}
+
 /// The copy of a database whose index 1.x never checked and which reads
 /// short through it: whole once reindexed, and holding every row of the old
 /// tables, which are then the counts to keep.
-fn repaired_copy(copy: &Path, source: &Connection) -> rusqlite::Result<Option<KeptCounts>> {
+fn reindexed_copy(copy: &Path, source: &Connection) -> rusqlite::Result<Option<KeptCounts>> {
     let copy = Connection::open(copy)?;
     if !db::integrity_ok_after_reindex(&copy)? {
         return Ok(None);
@@ -328,14 +347,73 @@ fn repaired_copy(copy: &Path, source: &Connection) -> rusqlite::Result<Option<Ke
     Ok((db::kept_counts(&copy)? == tables).then_some(tables))
 }
 
-/// Save the database (an SQLite `VACUUM INTO` snapshot) and the identities'
-/// keys and state, then check the copy before anything changes. The counts
-/// to keep come back, and whether the database's indexes need rebuilding.
+/// The database written whole to `target` and checked: as it is, reindexed,
+/// or, when it is damaged, rebuilt from what still reads. `counts` are the
+/// rows it should have, unless they could not be read.
+fn copy_database(
+    conn: &Connection,
+    target: &Path,
+    counts: Option<KeptCounts>,
+) -> Result<Saved, AdoptionError> {
+    let fail = |error: rusqlite::Error| AdoptionError::at("copy", error);
+    let path = target
+        .to_str()
+        .ok_or_else(|| AdoptionError::at("copy", "the profile path is not UTF-8"))?;
+    if let Some(counts) = counts {
+        match conn.execute("VACUUM INTO ?1", [path]) {
+            Err(error) if salvage::is_damage(&error) || is_constraint(&error) => {}
+            Err(error) => return Err(fail(error)),
+            Ok(_) => {
+                let check = Connection::open_with_flags(target, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(fail)?;
+                let matches = db::copy_matches(&check, counts).unwrap_or(false);
+                drop(check);
+                if matches {
+                    return Ok(Saved {
+                        counts,
+                        reindex: false,
+                        rebuilt: None,
+                    });
+                }
+                if let Ok(Some(tables)) = reindexed_copy(target, conn) {
+                    return Ok(Saved {
+                        counts: tables,
+                        reindex: true,
+                        rebuilt: None,
+                    });
+                }
+            }
+        }
+    }
+    for side in ["", "-journal", "-wal", "-shm"] {
+        let mut file = target.as_os_str().to_owned();
+        file.push(side);
+        remove_file_if_present(Path::new(&file))
+            .map_err(|error| AdoptionError::at("copy", error))?;
+    }
+    let rebuilt = salvage::rebuild(conn, target).map_err(fail)?;
+    let copy =
+        Connection::open_with_flags(target, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
+    let kept = db::kept_counts(&copy).map_err(fail)?;
+    Ok(Saved {
+        counts: kept,
+        reindex: false,
+        rebuilt: Some(rebuilt),
+    })
+}
+
+/// `VACUUM` reads a damaged table's repeated row as a broken rule.
+fn is_constraint(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation)
+}
+
+/// Save the database and the identities' keys and state, checked before
+/// anything changes.
 fn save_copy(
     data_root: &Path,
     conn: &Connection,
-    counts: KeptCounts,
-) -> Result<(KeptCounts, bool), AdoptionError> {
+    counts: Option<KeptCounts>,
+) -> Result<Saved, AdoptionError> {
     let dir = app_dir(data_root);
     let partial = dir.join(PARTIAL_COPY_DIR);
     let copy = dir.join(COPY_DIR);
@@ -343,11 +421,7 @@ fn save_copy(
     remove_dir_if_present(&partial).map_err(fail)?;
     std::fs::create_dir_all(&partial).map_err(fail)?;
     let target = partial.join("ratspeak.db");
-    let target_str = target
-        .to_str()
-        .ok_or_else(|| AdoptionError::at("copy", "the profile path is not UTF-8"))?;
-    conn.execute("VACUUM INTO ?1", [target_str])
-        .map_err(|error| AdoptionError::at("copy", error))?;
+    let saved = copy_database(conn, &target, counts)?;
     let identities = dir.join("identities");
     for (path, _) in copied_identity_files(&identities).map_err(fail)? {
         let relative = path
@@ -360,51 +434,75 @@ fn save_copy(
         copy_one_of_many(&path, &to).map_err(fail)?;
     }
     sync_file(&target).map_err(fail)?;
-    let check = Connection::open_with_flags(&target, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| AdoptionError::at("copy", error))?;
-    let matches =
-        db::copy_matches(&check, counts).map_err(|error| AdoptionError::at("copy", error))?;
-    drop(check);
-    let (counts, reindex) = if matches {
-        (counts, false)
-    } else {
-        match repaired_copy(&target, conn).map_err(|error| AdoptionError::at("copy", error))? {
-            Some(tables) => (tables, true),
-            None => {
-                return Err(AdoptionError::at(
-                    "copy",
-                    "the copy does not match the database",
-                ));
-            }
-        }
-    };
     remove_dir_if_present(&copy).map_err(fail)?;
     if let Some(parent) = copy.parent() {
         std::fs::create_dir_all(parent).map_err(fail)?;
     }
     std::fs::rename(&partial, &copy).map_err(fail)?;
     sync_dir(copy.parent().unwrap_or(&dir)).map_err(fail)?;
-    Ok((counts, reindex))
+    Ok(saved)
+}
+
+fn remove_file_if_present(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// `staged` becomes the profile's database, whose log would not be its own.
+fn put_in_place(data_root: &Path, staged: &Path) -> io::Result<()> {
+    let dir = app_dir(data_root);
+    for side in ["ratspeak.db-wal", "ratspeak.db-shm"] {
+        remove_file_if_present(&dir.join(side))?;
+    }
+    std::fs::rename(staged, db_path(data_root))?;
+    sync_dir(&dir)
 }
 
 /// Put the copy's database back in place of a result that failed its check.
 fn restore_copy(data_root: &Path) -> io::Result<()> {
     let dir = app_dir(data_root);
-    for side in ["ratspeak.db-wal", "ratspeak.db-shm"] {
-        match std::fs::remove_file(dir.join(side)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-    }
-    let staged = dir.join("ratspeak.db.restoring");
+    let staged = dir.join(STAGED_FILE);
     copy_durably(&dir.join(COPY_DIR).join("ratspeak.db"), &staged)?;
-    std::fs::rename(&staged, db_path(data_root))?;
-    sync_dir(&dir)
+    put_in_place(data_root, &staged)
+}
+
+/// Update a rebuilt copy beside the damaged original, and only then let it
+/// take the original's place. The original stays with the copy.
+fn update_rebuilt(
+    data_root: &Path,
+    original: Connection,
+    from: i64,
+    counts: KeptCounts,
+    progress: &mut dyn FnMut(Stage),
+) -> Result<(), AdoptionError> {
+    let dir = app_dir(data_root);
+    let copy = dir.join(COPY_DIR);
+    let staged = dir.join(STAGED_FILE);
+    let update = |error: &dyn std::fmt::Display| AdoptionError::at("update", error);
+    progress(Stage::Update);
+    copy_durably(&copy.join("ratspeak.db"), &staged).map_err(|error| update(&error))?;
+    let mut conn = open_to_update(&staged).map_err(|error| update(&error))?;
+    db::adopt_transaction(&mut conn, from, false).map_err(|error| update(&error))?;
+    // One file, with no log to leave behind when it moves.
+    conn.query_row("PRAGMA journal_mode=DELETE", [], |_| Ok(()))
+        .map_err(|error| update(&error))?;
+    drop(conn);
+
+    progress(Stage::Check);
+    let check = |error: &dyn std::fmt::Display| AdoptionError::at("check", error);
+    read_back(&staged, counts).map_err(|reason| check(&reason))?;
+    sync_file(&staged).map_err(|error| check(&error))?;
+    let _ = original.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    drop(original);
+    copy_durably(&db_path(data_root), &copy.join(DAMAGED_FILE)).map_err(|error| check(&error))?;
+    put_in_place(data_root, &staged).map_err(|error| check(&error))
 }
 
 /// The adopted database reads back at the 2.x schema, whole.
-fn read_back(data_root: &Path, counts: KeptCounts) -> Result<(), String> {
-    let conn = cipher::open_with_flags(db_path(data_root), OpenFlags::SQLITE_OPEN_READ_ONLY)
+fn read_back(path: &Path, counts: KeptCounts) -> Result<(), String> {
+    let conn = cipher::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| error.to_string())?;
     let version = db::stored_version(&conn).map_err(|error| error.to_string())?;
     if version.is_none_or(|version| version < FIRST_2X_SCHEMA) {
@@ -412,6 +510,38 @@ fn read_back(data_root: &Path, counts: KeptCounts) -> Result<(), String> {
     }
     if !db::copy_matches(&conn, counts).map_err(|error| error.to_string())? {
         return Err("the updated database does not match".into());
+    }
+    Ok(())
+}
+
+/// Update a healthy database where it is, one transaction, put back from the
+/// copy if it does not read back.
+fn update_in_place(
+    data_root: &Path,
+    mut conn: Connection,
+    from: i64,
+    saved: &Saved,
+    progress: &mut dyn FnMut(Stage),
+) -> Result<(), AdoptionError> {
+    progress(Stage::Update);
+    db::adopt_transaction(&mut conn, from, saved.reindex)
+        .map_err(|error| AdoptionError::at("update", error))?;
+    // A checkpoint folds the transaction into the database file for the read-back.
+    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    drop(conn);
+
+    progress(Stage::Check);
+    if let Err(reason) = read_back(&db_path(data_root), saved.counts) {
+        restore_copy(data_root).map_err(|error| {
+            AdoptionError::at(
+                "check",
+                format!("{reason}; restoring the copy failed: {error}"),
+            )
+        })?;
+        return Err(AdoptionError::at(
+            "check",
+            format!("{reason}; the copy is back"),
+        ));
     }
     Ok(())
 }
@@ -434,36 +564,23 @@ pub fn adopt(
         return Err(AdoptionError::NoSpace { needed, available });
     }
 
-    let mut conn =
-        open_profile_db(data_root).map_err(|error| AdoptionError::at("preflight", error))?;
-    let counts = db::kept_counts(&conn).map_err(|error| AdoptionError::at("preflight", error))?;
+    let conn = open_to_update(&db_path(data_root))
+        .map_err(|error| AdoptionError::at("preflight", error))?;
+    let counts = match db::kept_counts(&conn) {
+        Err(error) if salvage::is_damage(&error) => None,
+        counts => Some(counts.map_err(|error| AdoptionError::at("preflight", error))?),
+    };
     let lineage = db::lineage(&conn, from)
         .map_err(|error| AdoptionError::at("preflight", error))?
         .to_owned();
     progress(Stage::Copy {
         bytes: file_len(&db_path(data_root)).unwrap_or(0),
     });
-    let (counts, reindex) = save_copy(data_root, &conn, counts)?;
-
-    progress(Stage::Update);
-    db::adopt_transaction(&mut conn, from, reindex)
-        .map_err(|error| AdoptionError::at("update", error))?;
-    // A checkpoint folds the transaction into the database file for the read-back.
-    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-    drop(conn);
-
-    progress(Stage::Check);
-    if let Err(reason) = read_back(data_root, counts) {
-        restore_copy(data_root).map_err(|error| {
-            AdoptionError::at(
-                "check",
-                format!("{reason}; restoring the copy failed: {error}"),
-            )
-        })?;
-        return Err(AdoptionError::at(
-            "check",
-            format!("{reason}; the copy is back"),
-        ));
+    let saved = save_copy(data_root, &conn, counts)?;
+    if saved.rebuilt.is_some() {
+        update_rebuilt(data_root, conn, from, saved.counts, progress)?;
+    } else {
+        update_in_place(data_root, conn, from, &saved, progress)?;
     }
 
     let at = now_secs();
@@ -473,6 +590,9 @@ pub fn adopt(
         at,
         copy: Some(COPY_DIR.into()),
         keep_until: at + KEEP_COPY.as_secs(),
+        rebuilt: saved
+            .rebuilt
+            .or_else(|| salvage::take_note(&db_path(data_root))),
     };
     // The database is adopted either way; `settle` writes a record a crash lost.
     if let Err(error) = write_record(data_root, &record) {
@@ -521,6 +641,7 @@ pub fn settle(data_root: &Path) -> io::Result<Option<AdoptionRecord>> {
             at,
             copy: Some(COPY_DIR.into()),
             keep_until: at + KEEP_COPY.as_secs(),
+            rebuilt: copy.join(DAMAGED_FILE).try_exists()?.then(Rebuilt::default),
         };
         write_record(data_root, &recovered)?;
         current = Some(recovered);

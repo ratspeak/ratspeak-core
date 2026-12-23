@@ -5,6 +5,7 @@ pub mod admission;
 pub mod adoption;
 pub mod cipher;
 pub mod db;
+pub mod salvage;
 pub mod static_nodes;
 pub mod write_error;
 
