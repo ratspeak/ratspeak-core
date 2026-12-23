@@ -98,6 +98,29 @@ impl GroupPaths {
         std::fs::rename(&staged, self.messenger_state())
     }
 
+    /// The first-run agreement accepted in Ratspeak Core (`core`) or in Ratspeak.
+    fn agreement(&self, core: bool) -> PathBuf {
+        let app = if core { "core" } else { "ratspeak" };
+        self.library().join(format!("{app}-agreement.json"))
+    }
+
+    pub fn read_agreement(&self, core: bool) -> Option<serde_json::Value> {
+        let bytes = std::fs::read(self.agreement(core)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Written whole, by rename, and only when it changed.
+    pub fn write_agreement(&self, core: bool, accepted: &serde_json::Value) -> io::Result<()> {
+        if self.read_agreement(core).unwrap_or_default() == *accepted {
+            return Ok(());
+        }
+        std::fs::create_dir_all(self.library())?;
+        let path = self.agreement(core);
+        let staged = path.with_extension("json.app");
+        std::fs::write(&staged, accepted.to_string())?;
+        std::fs::rename(&staged, path)
+    }
+
     /// The build the tunnel's host was, as it last published it.
     pub fn published_build(&self) -> PublishedBuild {
         std::fs::read(self.host_state())
@@ -976,6 +999,28 @@ mod tests {
         assert_eq!(paths.published_build().schema_max, Some(100));
         assert!(paths.published_build().encrypted);
         assert_eq!(paths.published_build().version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn each_app_leaves_its_own_agreement_in_the_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = GroupPaths::new(dir.path());
+        let accepted = serde_json::json!({ "documents": { "terms": "2026-08-15" }, "at": 1 });
+        paths
+            .write_agreement(true, &serde_json::Value::Null)
+            .unwrap();
+        assert_eq!(
+            paths.read_agreement(true),
+            None,
+            "nothing to say writes nothing"
+        );
+        paths.write_agreement(true, &accepted).unwrap();
+        assert_eq!(paths.read_agreement(true), Some(accepted));
+        assert_eq!(paths.read_agreement(false), None);
+        paths
+            .write_agreement(true, &serde_json::Value::Null)
+            .unwrap();
+        assert_eq!(paths.read_agreement(true), Some(serde_json::Value::Null));
     }
 
     #[test]

@@ -87,6 +87,7 @@ async fn lock_info(state: &Arc<AppState>) -> AppResult<AppLock> {
         };
         Ok(AppLock {
             passcode,
+            digits: opened::passcode_is_digits(app_dir).unwrap_or_default(),
             locked,
             minutes: state.app_lock_minutes(),
             misses,

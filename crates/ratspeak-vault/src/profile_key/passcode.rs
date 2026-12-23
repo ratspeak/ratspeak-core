@@ -116,6 +116,9 @@ pub(super) struct PasscodeWay {
     /// Tells the device's secret from another without the passcode.
     check: String,
     pub(super) sealed: String,
+    /// Digits alone, so a phone asks for it with its number pad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    digits: Option<bool>,
 }
 
 impl PasscodeWay {
@@ -207,6 +210,11 @@ pub fn is_set(app_dir: &Path) -> Result<bool, ProfileKeyError> {
     Ok(load(app_dir)?.is_some_and(|file| file.passcode.is_some()))
 }
 
+/// Whether the passcode is digits alone; `None` when it was never noted.
+pub fn is_digits(app_dir: &Path) -> Result<Option<bool>, ProfileKeyError> {
+    Ok(load(app_dir)?.and_then(|file| file.passcode?.digits))
+}
+
 /// Only `passcode`, on this device, opens the profile from now on. The caller
 /// has judged it [`acceptable`], or it is a PIN someone already uses.
 pub fn set(
@@ -221,20 +229,39 @@ pub fn set(
     let params = VaultParams::recommended();
     let salt = hex::encode(assist::salt(passcode, params));
     let stretched = stretch(passcode, &salt, params)?.run()?;
-    seal(app_dir, file, key, &stretched, &salt, params, keystore)?;
+    let digits = Some(passcode.bytes().all(|byte| byte.is_ascii_digit()));
+    let typed = Typed {
+        stretched: &stretched,
+        salt: &salt,
+        params,
+        digits,
+    };
+    seal(app_dir, file, key, typed, keystore)?;
     clear_misses(app_dir, keystore)?;
     Ok(())
+}
+
+/// A stretched passcode, and how it was stretched.
+struct Typed<'a> {
+    stretched: &'a [u8],
+    salt: &'a str,
+    params: VaultParams,
+    digits: Option<bool>,
 }
 
 fn seal(
     app_dir: &Path,
     mut file: KeyFile,
     key: &ProfileKey,
-    stretched: &[u8],
-    salt: &str,
-    params: VaultParams,
+    typed: Typed<'_>,
     keystore: &dyn Keystore,
 ) -> Result<(), ProfileKeyError> {
+    let Typed {
+        stretched,
+        salt,
+        params,
+        digits,
+    } = typed;
     let next = NextSecret::begin(&file, keystore)?;
     file.device = None;
     file.passcode = Some(PasscodeWay {
@@ -245,6 +272,7 @@ fn seal(
         salt: salt.into(),
         check: check(&next.secret),
         sealed: wrap(key, &both(&next.secret, stretched), PASSCODE, &file.profile),
+        digits,
     });
     store(app_dir, &file)?;
     let file = load_existing(app_dir)?;
@@ -435,8 +463,14 @@ pub fn open(
         }
         // Another device's own copy: this one gets a secret of its own.
         Found::Synced => {
-            let (salt, params) = (way.salt.clone(), way.params());
-            seal(app_dir, file, &key, &stretched, &salt, params, keystore)
+            let salt = way.salt.clone();
+            let typed = Typed {
+                stretched: &stretched,
+                salt: &salt,
+                params: way.params(),
+                digits: way.digits,
+            };
+            seal(app_dir, file, &key, typed, keystore)
         }
     };
     if let Err(error) = kept {
@@ -842,6 +876,17 @@ mod tests {
         miss(dir.path(), &store, "wrong-1", HOURS(1));
         discard(dir.path(), &store).unwrap();
         assert!(store.secrets.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_passcode_says_whether_it_is_digits_alone() {
+        let (dir, store, key) = locked();
+        for (chosen, digits) in [("190274", true), ("19 02 74", false), ("tidal-88", false)] {
+            set(dir.path(), &key, chosen, &store).unwrap();
+            assert_eq!(is_digits(dir.path()).unwrap(), Some(digits), "{chosen}");
+        }
+        remove(dir.path(), &key, &store).unwrap();
+        assert_eq!(is_digits(dir.path()).unwrap(), None);
     }
 
     #[test]

@@ -191,6 +191,26 @@ pub fn static_int_with_context(class: &str, method: &str) -> Option<i32> {
     })
 }
 
+/// A static `String method(Context)`; `None` for null too.
+pub(crate) fn static_string_with_context(class: &str, method: &str) -> Option<String> {
+    with_class(class, |env, class| {
+        let app = application(env)?;
+        let answer = env
+            .call_static_method(
+                class,
+                method,
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[JValue::Object(app)],
+            )?
+            .l()?;
+        if answer.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(env.get_string(JString::from(answer))?.into()))
+    })
+    .flatten()
+}
+
 const BIOMETRY_CLASS: &str = "org.ratspeak.core.client.RatspeakBiometry";
 
 /// A static `String method(Context[, byte[]])` of the prompt's class.

@@ -173,6 +173,7 @@ function retrySetupStatus() {
 
 var SETUP_AGREEMENT_LEADS = {
     first: 'No analytics, no ads, and no overreach. These explain the rest.',
+    rest: 'You’ve already agreed to the rest in Ratspeak.',
     existing: 'No analytics, no ads, and no overreach. We care about privacy.'
 };
 var SETUP_AGREEMENT_IOS_NEXT = 'Next, iOS asks to add Ratspeak Core’s VPN.';
@@ -181,7 +182,7 @@ var SETUP_PATH_KEY = 'ratspeak_setup_path';
 var SETUP_HELD_ROUTE_KEY = 'ratspeak_agreement_route';
 // A Start whose prompt never reported back shows the off step after this long; a later Allow still continues.
 var SETUP_VPN_GIVE_UP_MS = 20000;
-var setupAgreement = { load: null, accepted: null, viewed: {}, gate: '', start: null, lastPath: '', welcome: '' };
+var setupAgreement = { load: null, accepted: null, elsewhere: null, viewed: {}, gate: '', start: null, lastPath: '', welcome: '' };
 // iOS before its first Start: no host serves, so the welcome and the agreement draw without one.
 var setupHostless = false;
 
@@ -203,6 +204,8 @@ function loadSetupAgreement() {
         setupAgreement.load = RS.invoke('agreement_state').then(function(reply) {
             var accepted = reply && reply.accepted;
             setupAgreement.accepted = accepted && typeof accepted === 'object' ? accepted : null;
+            // What Ratspeak already asked for; it never stands for this app's own acceptance, which a host needs.
+            setupAgreement.elsewhere = (reply && reply.elsewhere) || null;
         }, function() {
             setupAgreement.accepted = null;
         });
@@ -215,7 +218,8 @@ function setupAgreementDocs() {
 }
 
 function setupAgreementPlan() {
-    return RS.kit.agreement.plan(setupAgreementDocs(), setupAgreement.accepted);
+    var docs = setupAgreementDocs();
+    return RS.kit.agreement.plan(docs, RS.kit.agreement.held(docs, setupAgreement.accepted, setupAgreement.elsewhere));
 }
 
 // True while the window waits on Agree (Before you continue, Updated policies).
@@ -250,22 +254,26 @@ function renderSetupAgreement(variant, proceed) {
     var docs = setupAgreementDocs();
     var plan = setupAgreementPlan();
     var update = variant === 'update';
-    var prompt = setupHostless && variant === 'first';
+    var rest = variant === 'rest';
+    var prompt = setupHostless && (variant === 'first' || rest);
     // Someone who used the app before reads what changed since; a new person does not.
     var changed = update ? plan.updated : variant === 'existing'
         ? docs.filter(function(doc) { return !!doc.change; }).map(function(doc) { return doc.id; }) : [];
     return RS.kit.agreement({
         root: document.getElementById('setup-step-agreement'),
         variant: variant,
-        rows: docs,
+        rows: rest ? docs.filter(function(doc) { return plan.required.indexOf(doc.id) !== -1; }) : docs,
         required: update ? plan.required : null,
         updated: update ? plan.updated : [],
         viewed: setupAgreement.viewed,
         lead: update ? RS.kit.agreement.updateLead(docs, plan.updated) : SETUP_AGREEMENT_LEADS[variant],
+        // The 18 or older line and the Terms were agreed to in Ratspeak.
+        consent: rest ? '' : null,
+        label: rest ? 'Continue' : '',
         next: prompt && setupOnIos() ? SETUP_AGREEMENT_IOS_NEXT : '',
         busy: prompt ? (setupOnIos() ? 'Turning on…' : 'Starting…') : '',
         // The first run goes back to the welcome's choice; nothing has been created yet.
-        back: variant === 'first',
+        back: !setupAgreement.gate && (variant === 'first' || rest),
         onBack: function() {
             transitionStep(document.getElementById('setup-step-agreement'), setupWelcomeStep());
         },

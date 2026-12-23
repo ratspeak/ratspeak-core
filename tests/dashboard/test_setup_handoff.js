@@ -68,7 +68,7 @@ function load({ needsSetup = true, hostState = { state: 'ready', identity: { loc
             return Promise.resolve(() => {});
         },
         diag() {},
-        kit: { agreement: { plan: () => ({ variant: null, required: [], updated: [] }) } }
+        kit: { agreement: { plan: () => ({ variant: null, required: [], updated: [] }), held: () => null } }
     };
     const context = {
         RS,

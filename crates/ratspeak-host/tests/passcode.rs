@@ -328,7 +328,9 @@ async fn an_apps_key_opens_what_locked_by_itself() {
     )
     .await;
     assert_eq!(early.message, "Set a passcode first");
-    call(&client, "set_app_passcode", json!({ "passcode": PASSCODE })).await;
+    let lock = call(&client, "set_app_passcode", json!({ "passcode": PASSCODE })).await;
+    let digits = PASSCODE.bytes().all(|byte| byte.is_ascii_digit());
+    assert_eq!(lock["digits"], digits, "{lock}");
     call(&client, "set_app_lock_minutes", json!({ "minutes": 0 })).await;
     let (app, stranger) = (AppKey::new(), AppKey::new());
     let add = json!({ "key": app.public() });

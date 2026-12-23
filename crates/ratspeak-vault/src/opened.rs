@@ -155,6 +155,11 @@ pub fn has_passcode(app_dir: &Path) -> Result<bool, ProfileKeyError> {
     passcode::is_set(app_dir)
 }
 
+/// Whether that passcode is digits alone; `None` when it was never noted.
+pub fn passcode_is_digits(app_dir: &Path) -> Result<Option<bool>, ProfileKeyError> {
+    passcode::is_digits(app_dir)
+}
+
 /// How the app was left when a host last ran; `Locked` if the device restarted
 /// since. `Open` without a passcode.
 pub fn was_left(app_dir: &Path) -> Result<Left, ProfileKeyError> {

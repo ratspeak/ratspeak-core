@@ -13,4 +13,13 @@
     <queries>
         <package android:name="org.ratspeak.core" />
     </queries>
+
+    <application>
+        <!-- What was accepted here, for the other app, so neither asks twice. -->
+        <provider
+            android:name="org.ratspeak.core.client.RatspeakAgreementProvider"
+            android:authorities="${applicationId}.agreement"
+            android:exported="true"
+            android:permission="org.ratspeak.permission.APPS" />
+    </application>
 </manifest>

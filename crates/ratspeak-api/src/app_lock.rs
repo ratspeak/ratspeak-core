@@ -51,6 +51,9 @@ pub struct LockChallenge {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AppLock {
     pub passcode: bool,
+    /// The passcode is digits alone, so a phone asks with its number pad; null
+    /// when that is not known.
+    pub digits: Option<bool>,
     pub locked: bool,
     /// Minutes away before it locks; null is only after a restart.
     pub minutes: Option<u32>,

@@ -114,8 +114,16 @@ test('the plan: no record asks for every document; a record asks only for newer 
         { variant: 'update', required: ['privacy'], updated: ['privacy'] }, 'only the changed document');
     same(plan(DOCS, { documents: { terms: '2026-09-01', privacy: '2027-06-01', guidelines: '2026-08-15' } }).variant, null,
         'an app with older documents than the newest accepted never asks');
-    same(plan(DOCS, { documents: { terms: '2026-08-15', privacy: '2027-03-01' } }).required, ['guidelines'],
-        'a document never accepted asks');
+    same(plan(DOCS, { documents: { terms: '2026-08-15', privacy: '2027-03-01' } }),
+        { variant: 'rest', required: ['guidelines'], updated: [] }, 'a document never accepted asks, and did not change');
+    same(plan(DOCS, { documents: { privacy: '2026-11-21', terms: '2026-08-15' } }),
+        { variant: 'update', required: ['privacy', 'guidelines'], updated: ['privacy'] });
+    // What either app holds counts, the newest of each document.
+    const held = kit.agreement.held;
+    assert.equal(held(DOCS, null, null), null);
+    same(held(DOCS, null, { documents: { data: '2026-11-22', terms: '2026-08-15' } }), { documents: { terms: '2026-08-15' } });
+    same(held(DOCS, { documents: { terms: '2026-08-15', privacy: '2027-03-01' } }, { documents: { terms: '2026-09-01', privacy: '2026-11-21' } }),
+        { documents: { terms: '2026-09-01', privacy: '2027-03-01' } });
     same(kit.agreement.record(DOCS), { terms: '2026-08-15', privacy: '2027-03-01', guidelines: '2026-08-15' });
     assert.equal(kit.longDate('2027-03-01'), 'March 1, 2027');
     assert.equal(kit.longDate('2026-11-21'), 'November 21, 2026');
@@ -387,7 +395,7 @@ function network(opts = {}) {
     const seen = { reloads: 0, imports: 0, hardware: 0 };
     let accepted = opts.accepted === undefined ? null : opts.accepted;
     const replies = Object.assign({
-        agreement_state: () => ({ accepted }),
+        agreement_state: () => ({ accepted, elsewhere: opts.elsewhere || null }),
         accept_agreement: args => { accepted = { documents: args.documents, at: 1 }; return { accepted }; },
         api_setup_status: () => ({ needs_setup: opts.needsSetup !== false }),
         host_state: () => opts.hostState || { state: 'ready', identity: { locked: false, active: '' } },
@@ -624,6 +632,31 @@ test('Ratspeak Core: Updated policies asks only for the changed document, with w
     await n.click(n.agreeButton());
     same(n.accepted().documents, CURRENT, 'every document’s current version');
     assert.equal(n.seen.reloads, 1);
+});
+
+test('Ratspeak Core: what was agreed to in Ratspeak is not asked again; "Your data" is', async () => {
+    const elsewhere = { documents: { terms: CURRENT.terms, privacy: CURRENT.privacy, guidelines: CURRENT.guidelines }, at: 1 };
+    const n = await network({ elsewhere });
+    await n.time.advance(600);
+    await n.click(n.$('#setup-generate-btn'));
+    same(n.visible(), ['setup-step-agreement'], 'Ratspeak’s alone never sets Ratspeak Core up');
+    assert.equal(n.$('#setup-step-agreement h1').textContent, 'Before you start');
+    assert.equal(n.$('#setup-step-agreement .solo-lead').textContent, 'You’ve already agreed to the rest in Ratspeak.');
+    same(n.doc.querySelectorAll('#setup-step-agreement [data-agreement-doc]').map(b => b.getAttribute('data-agreement-doc')), ['data']);
+    assert.equal(n.$('#setup-step-agreement .ui-agreement-consent'), null);
+    assert.equal(n.$('#setup-step-agreement .ui-tag'), null);
+    assert.equal(n.$('#setup-step-agreement .ui-agreement-hint').textContent, 'View “Your data” to continue.');
+    assert.equal(n.agreeButton().textContent, 'Continue');
+    assert.ok(n.back());
+    await n.view('data');
+    await n.click(n.agreeButton());
+    same(n.accepted().documents, CURRENT, 'all four, as this app’s own');
+    same(n.visible(), ['setup-step-generating']);
+
+    const gate = await network({ needsSetup: false, elsewhere });
+    await gate.time.advance(600);
+    assert.equal(gate.$('#setup-step-agreement .solo-lead').textContent, 'You’ve already agreed to the rest in Ratspeak.');
+    assert.equal(gate.back(), null, 'nothing to go back to');
 });
 
 test('Ratspeak Core: accepted and current, nothing waits', async () => {

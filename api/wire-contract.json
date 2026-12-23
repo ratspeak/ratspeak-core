@@ -10753,6 +10753,12 @@
         "biometrics_ready": {
           "type": "boolean"
         },
+        "digits": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "ended": {
           "type": "boolean"
         },
@@ -10783,6 +10789,7 @@
       },
       "required": [
         "passcode",
+        "digits",
         "locked",
         "minutes",
         "misses",
