@@ -17,6 +17,8 @@ changes that materially affect how an artifact is reproduced.
 ### Fixed and improved
 
 - Ratspeak Core on iPhone handles busier networks, with hundreds of connections and thousands of destinations.
+- Unlocking on iPhone works no matter how busy the network is.
+- Photos and files attach right away after Ratspeak restarts.
 
 ### Build and compatibility
 

@@ -75,8 +75,9 @@ The client speaks first:
   Ratspeak Core can read it. The messenger needs none; a connection
   handed over for one kind (`adopt`) needs none either. Other hosts read no
   token.
-- `capabilities` is optional and reserved for scoped access; today's host
-  reads none.
+- `capabilities` is optional, a list of names. The host reads two and ignores
+  the rest: `alerts_only` (a messenger that only posts its alerts is sent only
+  what those need) and `stretches_passcodes` (see [Passcodes](#passcodes)).
 
 The host answers with a welcome, or a rejection and a closed connection:
 
@@ -108,15 +109,43 @@ On a version mismatch, `update` names what to update: `app`, `network` or
   that has ended gets `conflict` and changes nothing.
 - Replies that carry a secret (a recovery phrase, a key) go only to the
   network app and the CLI; other clients get `forbidden`.
-- A wrong PIN for an identity's own vault is `unauthorized`; from three tries
-  left the error carries `tries_left`. The tenth wrong PIN in a row, counted
-  across restarts, erases the identity and answers `identity_erased`.
+- A wrong passcode or PIN is `unauthorized`. After several in a row, counted
+  across restarts, each next try has a longer wait. Nothing is erased. Hosts
+  before 1.1 could send `tries_left` in an error; no host does now.
 - The messenger may call only `ratspeak_api::MESSENGER_COMMANDS`; anything
   else this host has answers `forbidden`. Its network controls switch, pause
   and resume connections (never a server this device hosts), set Bluetooth
   Peer's time, turn Local Network on with its defaults (no `options`), and
   announce. Adding, editing, hosting, keys and identities are the network
   app's.
+
+### Passcodes
+
+Checking a passcode or PIN takes one Argon2id run: 19 MiB for a moment on a
+phone. iOS ends Core's tunnel at 50 MiB, so there the app that sent the
+passcode does the run. An app that names `stretches_passcodes` must handle
+this answer to any call that carries one:
+
+```json
+{"type": "reply", "id": 9, "error": {"code": "passcode_unchecked", "message": "…",
+ "stretch": [{"at": "/secret", "trimmed": false, "salt": "…",
+              "m_cost": 19456, "t_cost": 2, "p_cost": 1}]}}
+```
+
+For each entry, run Argon2id (version 0x13, 32 bytes out, `m_cost` in KiB)
+over the UTF-8 string at the JSON pointer `at` in the payload, without its
+outer whitespace when `trimmed`, with `salt` from hex. Then make the same call
+again with every answer so far in the payload's `stretched`: each entry as it
+came, plus `key`, the output in hex. A call can ask more than once, for a
+current passcode and then a new one; stop after five calls.
+
+- Nothing has happened and no try is counted until the host has what it asked
+  for. It then judges the passcode, counts the try, and holds the waits itself.
+- `ratspeak_vault::assist::answer` does the work for a Rust app.
+- A `key` opens what the passcode opens. Never store or log one.
+- An app without the capability is never asked: the host does the run when it
+  has the memory, and answers `passcode_unchecked` or a retry message when it
+  has not. Hosts outside iOS never ask.
 
 Error codes of the protocol itself:
 

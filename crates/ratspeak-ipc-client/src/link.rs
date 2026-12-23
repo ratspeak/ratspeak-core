@@ -195,7 +195,8 @@ impl HostLink {
         Self::start_with(endpoint, kind, app_version, Some(token), Vec::new())
     }
 
-    fn start_with(
+    /// As [`Self::start`], with both a `token` and `capabilities`.
+    pub fn start_with(
         endpoint: Endpoint,
         kind: ClientKind,
         app_version: impl Into<String>,

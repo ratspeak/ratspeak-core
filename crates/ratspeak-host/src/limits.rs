@@ -41,6 +41,9 @@ pub struct HostLimits {
     /// How often the allocator's free pages go back to the system unasked;
     /// `None` keeps them for reuse until the system reports pressure.
     pub free_page_release: Option<Duration>,
+    /// Passcodes are stretched by the app they were typed in, which has the
+    /// memory; an app that cannot leaves it to the host.
+    pub apps_stretch: bool,
     /// What an Activity capture holds in memory; it is never written down.
     pub activity: ActivityLimits,
 }
@@ -60,6 +63,7 @@ impl HostLimits {
             hashlist_maxsize: None,
             known_destinations_max: None,
             free_page_release: None,
+            apps_stretch: false,
             // Android's recorder keeps its smaller mobile sizes.
             activity: ActivityLimits::PLATFORM,
         }
@@ -112,6 +116,8 @@ impl HostLimits {
             // its limit however little is in use: a burst of announces leaves
             // more free than used.
             free_page_release: Some(Duration::from_secs(10)),
+            // 19 MiB for a phone's own, beside a network that can hold 35.
+            apps_stretch: true,
             // Half of Android's ring, whose 1,000 slots take about a quarter
             // of the MiB up front; a quarter of its queue (about 38 KiB, held
             // capture or not); a short pseudonym per retained event, as

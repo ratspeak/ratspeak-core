@@ -3537,3 +3537,38 @@ async fn your_devices_are_the_network_apps_alone() {
     );
     host.stop().await;
 }
+
+/// A large attachment an app was preparing when it died does not hold up the
+/// same app's next one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dead_apps_attachment_stage_gives_way_at_once() {
+    let (host, _root) = start().await;
+    let begin = json!({ "args": {
+        "file_name": "photo.bin", "mime": "application/octet-stream", "declared_size": 2_000_000,
+    } });
+    let (core, _core_events) = client(&host, ClientKind::NetworkApp).await;
+    // One key is stretched at a time in a process, and other tests do that too.
+    let alice = json!({ "args": { "nickname": "Alice" } });
+    while let Err(error) = core.call("api_create_identity", alice.clone()).await {
+        assert_eq!(error.code, "service_unavailable", "{error:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let first = client(&host, ClientKind::Messenger).await;
+    json(&first.0, "begin_attachment_stage", begin.clone()).await;
+    let (second, _events) = client(&host, ClientKind::Messenger).await;
+    let busy = second
+        .call("begin_attachment_stage", begin.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(busy.code, "conflict", "a connected app keeps its place");
+    drop(first);
+    let mut last = None;
+    for _ in 0..40 {
+        match second.call("begin_attachment_stage", begin.clone()).await {
+            Ok(_) => return host.stop().await,
+            Err(error) => last = Some(error),
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the dead app's stage kept its place: {last:?}");
+}

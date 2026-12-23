@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::*;
 pub use crate::misses::wait_after;
-use crate::{VaultError, VaultParams, misses::Misses, stretch::Stretch};
+use crate::{VaultError, VaultParams, assist, misses::Misses, stretch::Stretch};
 
 const PASSCODE: &str = "passcode";
 const SALT_LEN: usize = 16;
@@ -141,8 +141,7 @@ fn stretch(passcode: &str, salt: &str, params: VaultParams) -> Result<Stretched,
         .ok()
         .filter(|salt| salt.len() == SALT_LEN)
         .ok_or_else(|| ProfileKeyError::Damaged("the passcode's salt".into()))?;
-    let params = params.checked().map_err(PasscodeError::Unchecked)?;
-    let memory = Stretch::reserve(params).map_err(PasscodeError::Unchecked)?;
+    let memory = Stretch::reserve(passcode, &salt, params).map_err(PasscodeError::Unchecked)?;
     Ok(Stretched {
         salt,
         memory,
@@ -219,8 +218,8 @@ pub fn set(
     crate::validate_passcode(passcode).map_err(PasscodeError::Unchecked)?;
     let _changing = changing();
     let file = load_existing(app_dir)?;
-    let salt = hex::encode(random::random_bytes(SALT_LEN));
     let params = VaultParams::recommended();
+    let salt = hex::encode(assist::salt(passcode, params));
     let stretched = stretch(passcode, &salt, params)?.run()?;
     seal(app_dir, file, key, &stretched, &salt, params, keystore)?;
     clear_misses(app_dir, keystore)?;

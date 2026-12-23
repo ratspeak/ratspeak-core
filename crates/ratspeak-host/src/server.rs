@@ -29,6 +29,7 @@ use ratspeak_ipc::{
 };
 use ratspeak_runtime::audio_device::DeviceLink;
 use ratspeak_runtime::profile::Profile;
+use ratspeak_runtime::vault::assist;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 
@@ -64,6 +65,7 @@ pub struct Server {
     external_busy: Mutex<BTreeSet<u64>>,
     /// Connections that subscribed: only they receive a one-shot route.
     listening: Mutex<BTreeSet<u64>>,
+    stretching: Mutex<BTreeSet<u64>>,
     /// Apps that attached before, by kind, so Turn off can name them.
     known_apps: Mutex<BTreeMap<String, KnownApp>>,
     shutdown: watch::Sender<bool>,
@@ -150,6 +152,7 @@ impl Server {
             cli_watchers: Mutex::new(BTreeSet::new()),
             external_busy: Mutex::new(BTreeSet::new()),
             listening: Mutex::new(BTreeSet::new()),
+            stretching: Mutex::new(BTreeSet::new()),
             known_apps: Mutex::new(known_apps),
             shutdown: watch::channel(false).0,
             shutdown_reason: Mutex::default(),
@@ -530,6 +533,7 @@ impl Server {
             let mut clients = self.lock_clients();
             let gone = clients.remove(&id);
             self.lock_listening().remove(&id);
+            self.lock_stretching().remove(&id);
             self.count_attached(&clients);
             let messengers = clients
                 .values()
@@ -542,6 +546,7 @@ impl Server {
                 self.orphan_call.messenger_left(&self.state, !messengers);
             }
         }
+        self.state.attachment_client_left(id);
         self.set_cli_watching(id, false);
         self.publish_clients();
         self.apply_visibility().await;
@@ -566,6 +571,13 @@ impl Server {
         }
         self.publish_clients();
         self.apply_visibility().await;
+    }
+
+    /// Apps that stretch the passcodes they send.
+    fn lock_stretching(&self) -> std::sync::MutexGuard<'_, BTreeSet<u64>> {
+        self.stretching
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     fn lock_listening(&self) -> std::sync::MutexGuard<'_, BTreeSet<u64>> {
@@ -748,6 +760,33 @@ impl Server {
         }
     }
 
+    async fn dispatch_for(
+        &self,
+        client: u64,
+        name: &str,
+        mut payload: Value,
+    ) -> Result<Reply, ErrorBody> {
+        let assisted = (self.limits.apps_stretch && self.lock_stretching().contains(&client))
+            .then(|| assist::assisted(&mut payload))
+            .flatten();
+        let work = dispatch(Arc::clone(&self.state), name, payload);
+        let outcome = ratspeak_common::session::for_client(client, work)
+            .await
+            .map_err(|error| {
+                ErrorBody::new(error.code, error.message).with_tries_left(error.tries_left)
+            });
+        let asks = assisted.map(|call| call.asks()).unwrap_or_default();
+        if asks.is_empty() || !stopped(&outcome) {
+            return outcome;
+        }
+        let mut refused = ErrorBody::new(
+            "passcode_unchecked",
+            "The passcode couldn't be checked. Try again.",
+        );
+        refused.stretch = Some(json!(asks));
+        Err(refused)
+    }
+
     async fn run(
         &self,
         client: u64,
@@ -785,12 +824,17 @@ impl Server {
                 .client_alert_command(kind, name, payload)
                 .await
                 .map(Reply::Json),
-            _ => dispatch(Arc::clone(&self.state), name, payload)
-                .await
-                .map_err(|error| {
-                    ErrorBody::new(error.code, error.message).with_tries_left(error.tries_left)
-                }),
+            _ => self.dispatch_for(client, name, payload).await,
         }
+    }
+}
+
+/// Whether a call that `asked` its app to stretch a passcode got no further.
+fn stopped(outcome: &Result<Reply, ErrorBody>) -> bool {
+    match outcome {
+        Ok(Reply::Json(value)) => value["ok"] == false,
+        Ok(_) => false,
+        Err(_) => true,
     }
 }
 
@@ -1366,6 +1410,9 @@ async fn handshake(
         return None;
     }
     let id = server.connect(client, app_version);
+    if capabilities.iter().any(|c| c == ratspeak_ipc::STRETCHES) {
+        server.lock_stretching().insert(id);
+    }
     let (epoch, igen, rgen) = server.bus.generations();
     let welcome = HostMessage::Welcome {
         protocol,

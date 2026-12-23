@@ -142,9 +142,9 @@ mod platform {
     /// The Simulator makes no key that takes a face, so there only the prompt does.
     const SIMULATOR: bool = cfg!(target_abi = "sim");
     const ACCESS: usize = if SIMULATOR {
-        kSecAccessControlPrivateKeyUsage as usize
+        kSecAccessControlPrivateKeyUsage
     } else {
-        (kSecAccessControlPrivateKeyUsage | kSecAccessControlBiometryCurrentSet) as usize
+        kSecAccessControlPrivateKeyUsage | kSecAccessControlBiometryCurrentSet
     };
     const BIOMETRICS_POLICY: isize = 1;
     const OPERATION_SIGN: isize = 3;

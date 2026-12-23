@@ -22,7 +22,7 @@ pub use endpoint::{
 pub use frame::{Frame, FrameDecoder, FrameError, MAX_FRAME_LEN};
 pub use message::{
     ALERTS_ONLY, ClientKind, ClientMessage, Cursor, ErrorBody, EventEnvelope, HostMessage,
-    IdentityState, ResyncReason, Update, scrub,
+    IdentityState, ResyncReason, STRETCHES, Update, scrub,
 };
 pub use ratspeak_api::{API_VERSION, ApiRange, ApiVersion};
 pub use ring::{EventClass, ReplayRing};

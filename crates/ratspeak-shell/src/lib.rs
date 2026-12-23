@@ -25,6 +25,8 @@ mod ios_backup;
 pub mod ios_group;
 #[cfg(target_os = "ios")]
 pub mod ios_host;
+#[cfg(target_os = "ios")]
+mod ios_passcodes;
 pub mod lifecycle;
 pub mod native_theme;
 pub mod notifier;
@@ -639,10 +641,11 @@ pub fn install_at(
     #[cfg(not(target_os = "ios"))]
     let token: Option<ratspeak_ipc_client::TokenProvider> = None;
     let (link, mut events) = tauri::async_runtime::block_on(async move {
-        match token {
-            Some(token) => HostLink::start_with_token(endpoint, kind, version, token),
-            None => HostLink::start(endpoint, kind, version),
-        }
+        #[cfg(target_os = "ios")]
+        let capabilities = vec![ratspeak_ipc_client::STRETCHES.to_owned()];
+        #[cfg(not(target_os = "ios"))]
+        let capabilities = Vec::new();
+        HostLink::start_with(endpoint, kind, version, token, capabilities)
     });
     // iOS suspends a background process within seconds, before any grace ends.
     #[cfg(target_os = "ios")]

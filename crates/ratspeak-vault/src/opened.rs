@@ -240,6 +240,24 @@ pub fn fold_pin(
 
 /// [`fold_pin`] every other identity that `passcode` opens too. One it does
 /// not open has not been tried: that is no miss.
+/// Has every PIN of an identity's own that `passcode` may be stretched, where
+/// the app does that, so that [`fold_same_pins`] then can check them.
+pub fn stretch_for_pins(app_dir: &Path, passcode: &str) -> Result<(), PasscodeError> {
+    let homes = std::fs::read_dir(app_dir.join("identities"));
+    let vaults = homes
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|home| crate::read_vault(&home.path().join("identity.enc")).ok());
+    let mut asked = Ok(());
+    for vault in vaults {
+        if let Err(error) = vault.stretched(passcode) {
+            asked = Err(PasscodeError::Unchecked(error));
+        }
+    }
+    asked
+}
+
 pub fn fold_same_pins(app_dir: &Path, passcode: &str, job: &VaultJob) {
     let Ok(entries) = std::fs::read_dir(app_dir.join("identities")) else {
         return;

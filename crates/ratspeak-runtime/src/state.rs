@@ -149,8 +149,10 @@ pub struct StagedAttachment {
     retry_token: Option<String>,
     retry_cancelled: Option<Arc<AtomicBool>>,
     lease: Option<AttachmentTransferLease>,
-    /// Counts suspension, so a stage left by a suspended app ages.
-    touched: ContinuousInstant,
+    client: Option<u64>,
+    /// `None` once its client has left. Counts suspension, so a stage left by
+    /// a suspended app ages.
+    touched: Option<ContinuousInstant>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -182,8 +184,9 @@ impl Drop for StagedAttachment {
     }
 }
 
-/// Removes the stages no chunk, preparation or restore has touched for
-/// [`ATTACHMENT_STAGING_IDLE`]; a client resuming one restages it.
+/// Removes the stages whose client has left, and those no chunk, preparation
+/// or restore has touched for [`ATTACHMENT_STAGING_IDLE`]; a client resuming
+/// one restages it.
 fn take_idle_attachment_stagings(
     staging: &mut HashMap<String, StagedAttachment>,
 ) -> Vec<StagedAttachment> {
@@ -192,7 +195,9 @@ fn take_idle_attachment_stagings(
         .filter(|(_, staged)| {
             !staged.write_in_progress
                 && !staged.image_preparing
-                && staged.touched.elapsed() >= ATTACHMENT_STAGING_IDLE
+                && staged
+                    .touched
+                    .is_none_or(|at| at.elapsed() >= ATTACHMENT_STAGING_IDLE)
         })
         .map(|(token, _)| token.clone())
         .collect();
@@ -2196,8 +2201,20 @@ impl AppState {
         }
     }
 
-    /// Drops stages no chunk, preparation or restore has touched for
-    /// [`ATTACHMENT_STAGING_IDLE`]; a client resuming one restages it.
+    /// The stages an app connection began give way to the next that needs
+    /// their room, unless a later connection takes them up.
+    pub fn attachment_client_left(&self, client: u64) {
+        let mut staging = self
+            .attachment_staging
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for staged in staging.values_mut() {
+            if staged.client == Some(client) {
+                staged.touched = None;
+            }
+        }
+    }
+
     fn evict_idle_attachment_stagings(&self) -> bool {
         let idle = take_idle_attachment_stagings(
             &mut self
@@ -2302,7 +2319,8 @@ impl AppState {
             retry_token: None,
             retry_cancelled: None,
             lease: Some(lease),
-            touched: ContinuousInstant::now(),
+            client: ratspeak_common::session::client(),
+            touched: Some(ContinuousInstant::now()),
         };
         self.attachment_staging
             .lock()
@@ -2380,7 +2398,7 @@ impl AppState {
         }
         staged.written += bytes.len();
         staged.last_chunk_at = Some(offset);
-        staged.touched = ContinuousInstant::now();
+        staged.touched = Some(ContinuousInstant::now());
         Ok(staged.written)
     }
 
@@ -2465,7 +2483,7 @@ impl AppState {
         inflight.remove(&token);
         staged.retry_token = None;
         staged.retry_cancelled = None;
-        staged.touched = ContinuousInstant::now();
+        staged.touched = Some(ContinuousInstant::now());
         staging.insert(token, staged);
         true
     }
@@ -2614,7 +2632,7 @@ impl AppState {
         staged.image_source = false;
         staged.image_prepared = true;
         staged.image_preparing = false;
-        staged.touched = ContinuousInstant::now();
+        staged.touched = Some(ContinuousInstant::now());
         drop(staging);
         drop(evicted);
         let _ = std::fs::remove_file(old_path);
@@ -5334,7 +5352,7 @@ mod tests {
         let path = {
             let mut staging = state.attachment_staging.lock().unwrap();
             let staged = staging.get_mut(&abandoned).unwrap();
-            staged.touched = idle_since;
+            staged.touched = Some(idle_since);
             staged.path.clone()
         };
         let next = state
@@ -5586,7 +5604,7 @@ mod tests {
         let path = {
             let mut staging = state.attachment_staging.lock().unwrap();
             let staged = staging.get_mut(&abandoned).unwrap();
-            staged.touched = idle_since;
+            staged.touched = Some(idle_since);
             staged.path.clone()
         };
         finish("prepared").expect("the idle stage gives way");

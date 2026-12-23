@@ -30,6 +30,9 @@ pub async fn host_call(
     let args = args.unwrap_or(Value::Null);
     #[cfg(target_os = "ios")]
     let args = crate::ios_backup::fit(&name, args).await?;
+    #[cfg(target_os = "ios")]
+    let reply = crate::ios_passcodes::call(&shell.link, &name, args).await;
+    #[cfg(not(target_os = "ios"))]
     let reply = shell.link.call(&name, args).await;
     log_call(&name, reply.as_ref().err().map(|error| error.code.as_str()));
     match reply? {

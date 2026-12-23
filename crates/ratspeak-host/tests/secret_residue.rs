@@ -166,10 +166,14 @@ fn findings() -> (Vec<String>, Vec<(&'static str, usize)>) {
         let origin = origin(&trace);
         let site = origin.and_then(|(function, file)| {
             ELSEWHERE.iter().find(|(krate, place, _)| {
-                ["/", "\\"]
-                    .iter()
-                    .any(|sep| file.contains(&format!("{sep}{krate}-")))
-                    && (bare(function) == *place || file.contains(place))
+                let from = if file.is_empty() {
+                    function.starts_with(&format!("{krate}::"))
+                } else {
+                    ["/", "\\"]
+                        .iter()
+                        .any(|sep| file.contains(&format!("{sep}{krate}-")))
+                };
+                from && (bare(function) == *place || file.contains(place))
             })
         });
         match site {
@@ -208,7 +212,8 @@ fn bare(function: &str) -> &str {
 
 /// The first frame outside the allocator, the standard library and this
 /// test, as its function and source file. Frames are told apart by file,
-/// since names may lack their paths.
+/// since names may lack their paths; a build without debug info names no files,
+/// and its names have them.
 fn origin(trace: &str) -> Option<(&str, &str)> {
     let mut frames: Vec<(&str, &str)> = Vec::new();
     for line in trace.lines().map(str::trim) {
@@ -229,6 +234,7 @@ fn origin(trace: &str) -> Option<(&str, &str)> {
     frames.into_iter().find(|(name, file)| {
         if file.is_empty() {
             ![
+                "secret_residue::",
                 "std::",
                 "core::",
                 "alloc::",

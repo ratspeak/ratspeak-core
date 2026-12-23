@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use zeroize::Zeroizing;
 
-use crate::{PRK_LEN, VaultError};
+use crate::{PRK_LEN, VaultError, VaultParams, assist};
 
 /// What must stay free beside the block, for the host's own work meanwhile.
 const RESERVE: usize = 8 * 1024 * 1024;
@@ -24,14 +24,27 @@ pub fn on_low_memory(relief: fn()) {
     let _ = RELIEF.set(relief);
 }
 
-/// The memory one derivation works in, held before it starts.
-pub(crate) struct Stretch {
-    params: Params,
-    memory: Blocks,
+/// One derivation ready to run: its memory is held, or it is done already.
+pub(crate) enum Stretch {
+    Here { params: Params, memory: Blocks },
+    Done(Zeroizing<[u8; PRK_LEN]>),
 }
 
 impl Stretch {
-    pub(crate) fn reserve(params: Params) -> Result<Self, VaultError> {
+    /// Done by the app `passcode` was typed in, if its call is assisted.
+    pub(crate) fn reserve(
+        passcode: &str,
+        salt: &[u8],
+        params: VaultParams,
+    ) -> Result<Self, VaultError> {
+        let checked = params.checked()?;
+        match assist::stretched(passcode, salt, params)? {
+            Some(key) => Ok(Self::Done(key)),
+            None => Self::here(checked),
+        }
+    }
+
+    pub(crate) fn here(params: Params) -> Result<Self, VaultError> {
         let count = params.block_count();
         let bytes = count * Block::SIZE;
         if !fits(available(), bytes) {
@@ -44,21 +57,25 @@ impl Stretch {
             }
         }
         let memory = Blocks::map(count).ok_or(VaultError::NoRoom)?;
-        Ok(Self { params, memory })
+        Ok(Self::Here { params, memory })
     }
 
     pub(crate) fn run(
-        mut self,
+        self,
         passcode: &str,
         salt: &[u8],
     ) -> Result<Zeroizing<[u8; PRK_LEN]>, VaultError> {
+        let (params, mut memory) = match self {
+            Self::Here { params, memory } => (params, memory),
+            Self::Done(key) => return Ok(key),
+        };
         let mut out = Zeroizing::new([0u8; PRK_LEN]);
-        Argon2::new(Algorithm::Argon2id, Version::V0x13, self.params.clone())
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into_with_memory(
                 passcode.as_bytes(),
                 salt,
                 out.as_mut(),
-                self.memory.as_mut(),
+                memory.as_mut(),
             )
             .map_err(|e| VaultError::Kdf(e.to_string()))?;
         Ok(out)
@@ -89,7 +106,7 @@ fn available() -> Option<usize> {
 }
 
 #[cfg(unix)]
-struct Blocks {
+pub(crate) struct Blocks {
     start: std::ptr::NonNull<Block>,
     count: usize,
 }
@@ -137,7 +154,7 @@ impl Drop for Blocks {
 }
 
 #[cfg(not(unix))]
-struct Blocks(Vec<Block>);
+pub(crate) struct Blocks(Vec<Block>);
 
 #[cfg(not(unix))]
 impl Blocks {
@@ -187,7 +204,7 @@ mod tests {
             Argon2::new(Algorithm::Argon2id, Version::V0x13, params(kib))
                 .hash_password_into(b"passcode", &[7; 16], &mut expected)
                 .unwrap();
-            let ours = Stretch::reserve(params(kib))
+            let ours = Stretch::here(params(kib))
                 .unwrap()
                 .run("passcode", &[7; 16])
                 .unwrap();

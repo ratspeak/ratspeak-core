@@ -26,6 +26,10 @@ pub struct ErrorBody {
     /// PIN tries left before the identity is erased, once few are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tries_left: Option<u8>,
+    /// Passcodes the host needs stretched by the app they were typed in
+    /// (`ratspeak_vault::assist`), which then calls again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<Value>,
 }
 
 impl ErrorBody {
@@ -35,6 +39,7 @@ impl ErrorBody {
             message: message.into(),
             update: None,
             tries_left: None,
+            stretch: None,
         }
     }
 
@@ -63,6 +68,10 @@ pub enum Update {
 /// `:alerts`). The host sends it only what alerts need; a host that predates it
 /// sends everything, as to any messenger.
 pub const ALERTS_ONLY: &str = "alerts_only";
+
+/// A hello capability: the app stretches the passcodes its calls carry when
+/// the host asks (`ErrorBody::stretch`).
+pub const STRETCHES: &str = "stretches_passcodes";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

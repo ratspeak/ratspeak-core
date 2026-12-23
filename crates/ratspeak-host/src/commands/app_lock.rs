@@ -115,6 +115,7 @@ pub async fn set_app_passcode(
     let has = state.app_has_passcode();
     with_key(&state, move |app_dir, job| {
         passcode::acceptable(passcode.expose())?;
+        opened::stretch_for_pins(app_dir, passcode.expose())?;
         if has {
             let current = current.as_ref().map_or("", Secret::expose);
             opened::unlock(app_dir, current)?;
@@ -170,6 +171,7 @@ pub(crate) async fn set_from_identity(
         let chosen = args.passcode.expose();
         let current = args.current.as_ref().map_or("", Secret::expose);
         passcode::acceptable(chosen)?;
+        opened::stretch_for_pins(app_dir, chosen)?;
         if own_pin {
             opened::fold_pin(app_dir, &args.hash, current, job)?;
         } else if has {

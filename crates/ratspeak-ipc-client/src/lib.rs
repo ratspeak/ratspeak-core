@@ -21,7 +21,7 @@ pub use ratspeak_ipc::transport::{HandoffConnector, set_handoff_connector};
 pub use ratspeak_ipc::{
     ALERTS_ONLY, API_VERSION, ApiRange, ApiVersion, ClientKind, Cursor, DATA_IDENTIFIER, Endpoint,
     ErrorBody, EventEnvelope, IdentityState, OWNER_LOCK_FILE, ProtocolVersion, ResyncReason,
-    Update, codes, core_app_dir, default_data_root, host_running,
+    STRETCHES, Update, codes, core_app_dir, default_data_root, host_running, scrub,
 };
 use ratspeak_ipc::{ClientMessage, Frame, HostMessage, MAX_FRAME_LEN, PROTOCOL, check_api};
 use serde::Deserialize;

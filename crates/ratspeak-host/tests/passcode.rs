@@ -16,6 +16,8 @@ use hosts::{CALL, SETUP, call, connect, daemon, set_up};
 
 const PASSCODE: &str = "right-pass-1";
 const WRONG: &str = "wrong-pass-1";
+/// A process stretches one passcode at a time; tests that do it here take turns.
+static HERE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn quiet_root() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
@@ -196,8 +198,8 @@ async fn only_a_restarted_device_asks_again() {
     assert_eq!(lock["passcode"], false, "{lock}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_identitys_own_pin_becomes_the_passcode() {
+/// As Ratspeak 2.0.2 left it: a PIN over the one identity.
+async fn with_an_old_pin() -> (tempfile::TempDir, String, std::path::PathBuf) {
     let root = quiet_root();
     let (host, client) = started(root.path()).await;
     set_up(&client, "Sam").await;
@@ -207,7 +209,6 @@ async fn an_identitys_own_pin_becomes_the_passcode() {
         .to_owned();
     drop(client);
     drop(host);
-    // As Ratspeak 2.0.2 left it: a PIN over the one identity.
     let id_dir = root.path().join(".ratspeak/identities").join(&hash);
     {
         use ratspeak_host::vault;
@@ -216,6 +217,14 @@ async fn an_identitys_own_pin_becomes_the_passcode() {
         job.commit_protection(sealed).unwrap();
     }
     assert!(id_dir.join("identity.enc").exists());
+    (root, hash, id_dir)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_identitys_own_pin_becomes_the_passcode() {
+    let turn = HERE.lock().await;
+    let (root, hash, id_dir) = with_an_old_pin().await;
+    drop(turn);
 
     let (host, client) = started(root.path()).await;
     reaches(&client, "hw_locked").await;
@@ -384,4 +393,127 @@ async fn an_apps_key_opens_what_locked_by_itself() {
     );
     drop(client);
     drop(host);
+}
+
+/// Calls as an app that stretches passcodes does, and how often it had to.
+async fn stretching(
+    client: &HostClient,
+    name: &str,
+    payload: Value,
+) -> (Result<Value, ErrorBody>, usize) {
+    use ratspeak_runtime::vault::assist;
+    let mut answers = Vec::new();
+    for calls in 1..=assist::MAX_CALLS {
+        let mut sent = payload.clone();
+        if !answers.is_empty() {
+            sent[assist::ANSWERS] = json!(answers);
+        }
+        match timeout(CALL, client.call(name, sent)).await.unwrap() {
+            Ok(CallReply::Json(value)) => return (Ok(value), calls),
+            Ok(CallReply::Binary(_)) => panic!("{name} answered in bytes"),
+            Err(ErrorBody {
+                stretch: Some(asks),
+                ..
+            }) => {
+                let asks: Vec<assist::Ask> = serde_json::from_value(asks).unwrap();
+                answers.extend(assist::answer(&payload, &asks).unwrap());
+            }
+            Err(error) => return (Err(error), calls),
+        }
+    }
+    panic!("{name} never had what it asked for");
+}
+
+/// A host with the iPhone tunnel's limits, and an app that stretches for it.
+async fn phone_app(root: &Path) -> (ratspeak_host::host::Host, HostClient) {
+    let limits = ratspeak_host::HostLimits::phone_extension();
+    let host = ratspeak_host::host::Host::start_with(root.to_path_buf(), "test", limits)
+        .await
+        .unwrap();
+    let (app, _) = HostClient::connect_declaring(
+        host.endpoint(),
+        ClientKind::NetworkApp,
+        "test",
+        ratspeak_ipc_client::ApiRange::CURRENT,
+        None,
+        &[ratspeak_ipc_client::STRETCHES.to_owned()],
+    )
+    .await
+    .unwrap();
+    (host, app)
+}
+
+/// A phone's host has the app stretch every passcode, and judges and counts
+/// it as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_host_leaves_the_stretching_to_the_app() {
+    let _turn = HERE.lock().await;
+    let root = quiet_root();
+    let (host, app) = phone_app(root.path()).await;
+    let created = call(
+        &app,
+        "api_create_identity",
+        json!({ "args": { "nickname": "Alice" } }),
+    )
+    .await;
+    let hash = created["hash"].as_str().unwrap();
+
+    let first = json!({ "passcode": PASSCODE, "current": null });
+    let (set, calls) = stretching(&app, "set_app_passcode", first).await;
+    assert_eq!((set.unwrap()["passcode"].clone(), calls), (json!(true), 2));
+    let wrong = json!({ "passcode": "next-pass-2", "current": WRONG });
+    let (refused, calls) = stretching(&app, "set_app_passcode", wrong).await;
+    assert_eq!(
+        (refused.unwrap_err().code.as_str(), calls),
+        ("unauthorized", 2)
+    );
+    let next = json!({ "passcode": "next-pass-2", "current": PASSCODE });
+    let (set, calls) = stretching(&app, "set_app_passcode", next).await;
+    assert_eq!((set.is_ok(), calls), (true, 3));
+
+    call(&app, "lock_app", json!({})).await;
+    for (typed, ok, misses) in [(PASSCODE, false, 1), ("next-pass-2", true, 0)] {
+        let (answer, calls) = stretching(&app, "unlock_identity", json!({ "secret": typed })).await;
+        assert_eq!((&answer.unwrap()["ok"], calls), (&json!(ok), 2), "{typed}");
+        assert_eq!(
+            call(&app, "api_app_lock", json!({})).await["misses"],
+            misses
+        );
+    }
+    let shown = json!({ "args": { "hash": hash, "passcode": "next-pass-2" } });
+    let (phrase, calls) = stretching(&app, "reveal_identity_mnemonic", shown).await;
+    assert_eq!((phrase.is_ok(), calls), (true, 2));
+
+    // An app from before this leaves the work to the host.
+    let (old, _events) = HostClient::connect(host.endpoint(), ClientKind::Messenger, "test")
+        .await
+        .unwrap();
+    call(&app, "lock_app", json!({})).await;
+    assert_eq!(unlock(&old, "next-pass-2").await["ok"], true);
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_host_has_an_old_pin_stretched_too() {
+    let _turn = HERE.lock().await;
+    let (root, _, id_dir) = with_an_old_pin().await;
+    let (host, app) = phone_app(root.path()).await;
+    reaches(&app, "hw_locked").await;
+    let typed = json!({ "secret": WRONG });
+    let (missed, calls) = stretching(&app, "unlock_identity", typed).await;
+    assert_eq!(
+        (&missed.unwrap()["error"], calls),
+        (&json!("Wrong PIN."), 2)
+    );
+    // Stretched once: the passcode it becomes takes the same.
+    let typed = json!({ "secret": PASSCODE });
+    let (opened, calls) = stretching(&app, "unlock_identity", typed).await;
+    assert_eq!((&opened.unwrap()["ok"], calls), (&json!(true), 2));
+    reaches(&app, "ready").await;
+    assert!(!id_dir.join("identity.enc").exists());
+    assert_eq!(
+        call(&app, "api_app_lock", json!({})).await["passcode"],
+        true
+    );
+    host.stop().await;
 }

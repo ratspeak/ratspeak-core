@@ -3,6 +3,7 @@
 //! Version-one Argon2id + HKDF + token bytes remain unchanged. Every derivation
 //! holds one process-wide job permit, including work detached by async cancellation.
 
+pub mod assist;
 pub mod backup;
 pub mod boot;
 pub mod identity_text;
@@ -29,7 +30,7 @@ use misses::Misses;
 use stretch::Stretch;
 pub use stretch::on_low_memory;
 
-use rns_crypto::{hkdf, random, token};
+use rns_crypto::{hkdf, token};
 use rns_identity::identity::Identity;
 use rns_identity::persistence::{
     DurableFileReceipt, durable_remove, durable_write, read_file_bounded,
@@ -121,6 +122,17 @@ pub struct EncryptedVault {
     pub token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mnemonic_token: Option<String>,
+}
+
+impl EncryptedVault {
+    /// Asks its app for `passcode` stretched for this vault, unless it has.
+    #[cfg(feature = "keystore")]
+    fn stretched(&self, passcode: &str) -> Result<(), VaultError> {
+        let Ok(vault) = ValidatedVault::new(self) else {
+            return Ok(());
+        };
+        assist::stretched(passcode, &vault.salt, vault.params).map(drop)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -371,8 +383,8 @@ fn canonical_info(p: VaultParams, salt: &[u8]) -> Vec<u8> {
     v
 }
 /// The memory for one derivation under `p`, held before anything is counted.
-fn reserve(p: VaultParams) -> Result<Stretch, VaultError> {
-    Stretch::reserve(p.checked()?)
+fn reserve(passcode: &str, salt: &[u8], p: VaultParams) -> Result<Stretch, VaultError> {
+    Stretch::reserve(passcode, salt, p)
 }
 fn derive_kek(
     passcode: &str,
@@ -401,7 +413,7 @@ impl VaultJob {
     ) -> Result<UnlockedVault, VaultError> {
         validate_passcode(passcode)?;
         let validated = ValidatedVault::new(v)?;
-        let memory = reserve(validated.params)?;
+        let memory = reserve(passcode, &validated.salt, validated.params)?;
         self.open(passcode, validated, memory)
     }
     fn open(
@@ -450,7 +462,7 @@ impl VaultJob {
             });
         }
         let vault = ValidatedVault::new(&read_vault(&id_dir.join("identity.enc"))?)?;
-        let memory = reserve(vault.params)?;
+        let memory = reserve(passcode, &vault.salt, vault.params)?;
         let missed = before.missed(up);
         write_misses(&counter, missed)?;
         match self.open(passcode, vault, memory) {
@@ -494,8 +506,8 @@ impl VaultJob {
                 "mnemonic exceeds vault token limit".into(),
             ));
         }
-        let salt = random::random_16();
-        let kek = derive_kek(passcode, &salt, p, reserve(p)?)?;
+        let salt = assist::salt(passcode, p);
+        let kek = derive_kek(passcode, &salt, p, reserve(passcode, &salt, p)?)?;
         let blob = token::encrypt(key, kek.as_ref())
             .map_err(|_| VaultError::InvalidFormat("identity encryption".into()))?;
         let mnemonic_token = mnemonic
@@ -927,8 +939,8 @@ pub(crate) mod tests {
         mnemonic: Option<&str>,
         p: VaultParams,
     ) -> EncryptedVault {
-        let salt = random::random_16();
-        let kek = derive_kek(passcode, &salt, p, reserve(p).unwrap()).unwrap();
+        let salt = rns_crypto::random::random_16();
+        let kek = derive_kek(passcode, &salt, p, reserve(passcode, &salt, p).unwrap()).unwrap();
         let blob = token::encrypt(key, kek.as_ref()).unwrap();
         let mnemonic_token =
             mnemonic.map(|m| hex::encode(token::encrypt(m.as_bytes(), kek.as_ref()).unwrap()));

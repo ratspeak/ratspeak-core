@@ -13,6 +13,17 @@ pub struct Session {
 
 tokio::task_local! {
     static SESSION: Session;
+    static CLIENT: u64;
+}
+
+/// Runs `work` for the app connection `client`.
+pub fn for_client<F: Future>(client: u64, work: F) -> impl Future<Output = F::Output> {
+    CLIENT.scope(client, work)
+}
+
+/// The app connection the current task answers, if any.
+pub fn client() -> Option<u64> {
+    CLIENT.try_with(|client| *client).ok()
 }
 
 /// Runs `work` as part of `session`.
