@@ -21,6 +21,7 @@ changes that materially affect how an artifact is reproduced.
 - Photos and files attach right away after Ratspeak restarts.
 - Agreeing to the policies takes one checkbox, and what you agreed to in Ratspeak isn’t asked again.
 - On phones, the “Tap and hold to announce” tip no longer floats over the app.
+- On phones, short notices appear at the top and never cover a sheet.
 
 ### Build and compatibility
 

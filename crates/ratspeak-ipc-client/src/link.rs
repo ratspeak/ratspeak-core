@@ -4,7 +4,7 @@
 //! lets its connection go once idle and picks up from its cursor on resume;
 //! audio streams the host has open on it count as busy.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -126,6 +126,8 @@ struct Shared {
     client: watch::Sender<Option<Arc<HostClient>>>,
     cursor: Mutex<Option<Cursor>>,
     visible: watch::Sender<bool>,
+    /// The next time the window goes, it is for a picker the app opened.
+    picking: AtomicBool,
     audio_device: watch::Sender<bool>,
     state: watch::Sender<HostState>,
     nudge: Notify,
@@ -212,6 +214,7 @@ impl HostLink {
             client: watch::channel(None).0,
             cursor: Mutex::new(None),
             visible: watch::channel(false).0,
+            picking: AtomicBool::new(false),
             audio_device: watch::channel(false).0,
             state: watch::channel(HostState::Connecting).0,
             nudge: Notify::new(),
@@ -358,6 +361,12 @@ impl HostLink {
     /// Whether this app last reported its window on screen.
     pub fn is_visible(&self) -> bool {
         *self.0.visible.borrow()
+    }
+
+    /// Whether the window, when it next goes, goes to a file picker or camera
+    /// the app opened itself; the lock then allows longer.
+    pub fn set_picking(&self, picking: bool) {
+        self.0.picking.store(picking, Ordering::SeqCst);
     }
 
     /// The latest report wins. Reports reach the host in order, and again
@@ -571,7 +580,11 @@ async fn serve(
 
     let refresh = Arc::new(Notify::new());
     let helpers = [
-        tokio::spawn(forward_visibility(Arc::clone(&client), visibility)),
+        tokio::spawn(forward_visibility(
+            Arc::clone(shared),
+            Arc::clone(&client),
+            visibility,
+        )),
         tokio::spawn(forward_audio_device(Arc::clone(&client), device)),
         tokio::spawn(refresh_state(
             Arc::clone(shared),
@@ -685,10 +698,19 @@ async fn attach_audio(client: &HostClient, on: bool) {
     let _ = client.call(name, Value::Object(Default::default())).await;
 }
 
-async fn forward_visibility(client: Arc<HostClient>, mut visibility: watch::Receiver<bool>) {
+async fn forward_visibility(
+    shared: Arc<Shared>,
+    client: Arc<HostClient>,
+    mut visibility: watch::Receiver<bool>,
+) {
     while visibility.changed().await.is_ok() {
         let visible = *visibility.borrow_and_update();
-        if client.set_visibility(visible).await.is_err() {
+        let sent = if !visible && shared.picking.load(Ordering::SeqCst) {
+            client.leave_to_pick().await
+        } else {
+            client.set_visibility(visible).await
+        };
+        if sent.is_err() {
             return;
         }
     }

@@ -336,7 +336,20 @@ impl HostClient {
     }
 
     pub async fn set_visibility(&self, visible: bool) -> Result<(), ClientError> {
-        self.send(ClientMessage::SetVisibility { visible }).await
+        self.send(ClientMessage::SetVisibility {
+            visible,
+            picking: false,
+        })
+        .await
+    }
+
+    /// The window leaves for a file picker or camera the app opened itself.
+    pub async fn leave_to_pick(&self) -> Result<(), ClientError> {
+        self.send(ClientMessage::SetVisibility {
+            visible: false,
+            picking: true,
+        })
+        .await
     }
 
     /// Ask the host to stop; honoured for the network app, the messenger, and the CLI.

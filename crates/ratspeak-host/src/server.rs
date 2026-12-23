@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use ratspeak_api::app_lock::GetAppLock;
 use ratspeak_api::system::{
     ClientAlertAction, ClientAlertOutcome, GetClientAlerts, RegisterClientAlerts,
     UnregisterClientAlerts,
@@ -27,6 +28,7 @@ use ratspeak_ipc::{
     IdentityState, MAX_FRAME_LEN, PROTOCOL, ProtocolVersion, ResyncReason, check_api, codes,
     negotiate, scrub,
 };
+use ratspeak_runtime::app_lock::Shown;
 use ratspeak_runtime::audio_device::DeviceLink;
 use ratspeak_runtime::profile::Profile;
 use ratspeak_runtime::vault::assist;
@@ -565,7 +567,10 @@ impl Server {
         self.state.set_stats_watched(!watchers.is_empty());
     }
 
-    async fn set_visible(&self, id: u64, visible: bool) {
+    async fn set_visible(&self, id: u64, visible: bool, picking: bool) {
+        if picking && !visible {
+            self.state.app_picking();
+        }
         if let Some(client) = self.lock_clients().get_mut(&id) {
             client.visible = visible;
         }
@@ -618,18 +623,12 @@ impl Server {
     /// the messenger's windows alone, so a visible network app never silences
     /// them.
     async fn apply_visibility(&self) -> bool {
-        let (visible, messenger, network) = {
-            let clients = self.lock_clients();
-            let visible = clients.values().any(|client| client.visible);
-            let messenger = clients
-                .values()
-                .any(|client| client.kind == ClientKind::Messenger && client.visible);
-            let network = clients
-                .values()
-                .any(|client| client.kind == ClientKind::NetworkApp && client.visible);
-            (visible, messenger, network)
-        };
-        self.state.app_windows_visible(visible);
+        let mut shown = Shown::default();
+        for client in self.lock_clients().values().filter(|client| client.visible) {
+            shows(&mut shown, client.kind);
+        }
+        let (visible, messenger, network) = (shown.any(), shown.messenger, shown.network);
+        self.state.app_windows_shown(shown);
         self.state.set_network_app_visible(network);
         self.network_visible.store(network, Ordering::SeqCst);
         if visible && !self.any_visible.swap(visible, Ordering::SeqCst) {
@@ -812,11 +811,18 @@ impl Server {
             return Err(refused);
         }
         match name {
+            // A page can ask before its window's return is reported.
+            GetAppLock::NAME => {
+                let mut asking = Shown::default();
+                shows(&mut asking, kind);
+                self.state.app_returns(asking);
+                self.dispatch_for(client, name, payload).await
+            }
             "host_info" => Ok(Reply::Json(self.info())),
             "host_clients" => Ok(Reply::Json(json!(self.clients()))),
             "api_set_foreground" => {
                 let visible = payload["args"]["foreground"].as_bool().unwrap_or(true);
-                self.set_visible(client, visible).await;
+                self.set_visible(client, visible, false).await;
                 let foreground = self.state.is_foreground();
                 Ok(Reply::Json(json!({ "foreground": foreground })))
             }
@@ -826,6 +832,14 @@ impl Server {
                 .map(Reply::Json),
             _ => self.dispatch_for(client, name, payload).await,
         }
+    }
+}
+
+fn shows(shown: &mut Shown, kind: ClientKind) {
+    match kind {
+        ClientKind::Messenger => shown.messenger = true,
+        ClientKind::NetworkApp => shown.network = true,
+        _ => shown.other = true,
     }
 }
 
@@ -1539,7 +1553,9 @@ async fn session(server: Arc<Server>, connection: Connection, allowed: Option<Cl
                     server.set_cli_watching(client, true);
                 }
             }
-            ClientMessage::SetVisibility { visible } => server.set_visible(client, visible).await,
+            ClientMessage::SetVisibility { visible, picking } => {
+                server.set_visible(client, visible, picking).await;
+            }
             ClientMessage::Shutdown { reason } => {
                 // The messenger's Shut down stops the network for every app.
                 if matches!(

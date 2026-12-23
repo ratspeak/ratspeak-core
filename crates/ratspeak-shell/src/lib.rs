@@ -822,6 +822,26 @@ mod android_window {
             super::set_visible(app, visible);
         }
     }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_org_ratspeak_android_RatspeakUiBridge_nativePicking(
+        _env: jni::JNIEnv,
+        _class: jni::objects::JClass,
+        picking: jni::sys::jboolean,
+    ) {
+        if let Some(app) = APP.get() {
+            super::set_picking(app, picking != 0);
+        }
+    }
+}
+
+/// Whether the window, when it next goes, goes to a file picker or camera it
+/// opened itself.
+#[cfg(target_os = "android")]
+fn set_picking(app: &AppHandle, picking: bool) {
+    if let Some(shell) = app.try_state::<Shell>() {
+        shell.link.set_picking(picking);
+    }
 }
 
 fn apply_visibility(shell: &Shell, visible: bool) {

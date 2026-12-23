@@ -19,8 +19,9 @@ const RESTART_ONLY: &str = "restart";
 const ENDED_SETTING: &str = "app_passcode_ended";
 const KEYS_SETTING: &str = "app_lock_keys";
 const TYPED_AT_SETTING: &str = "app_passcode_typed_at";
-/// The device's uptime when the app was last seen, in seconds; empty while a
-/// window is on screen. A host may stop with its window, as on an iPhone.
+/// The device's uptime when the app was last seen, in seconds, and which apps
+/// were; empty while a window is on screen. A host may stop with its window,
+/// as on an iPhone.
 const SEEN_SETTING: &str = "app_lock_seen";
 /// Typed at least this often, so it isn't forgotten.
 const TYPE_AGAIN_SECS: u64 = 14 * 24 * 60 * 60;
@@ -29,8 +30,47 @@ const CHALLENGE_LASTS: Duration = Duration::from_secs(120);
 const MAX_KEYS: usize = 8;
 /// Moving between the two apps is not being away.
 const GRACE: Duration = Duration::from_secs(10);
+/// Nor is the app's own trip to the system's file picker or camera.
+const PICKING: Duration = Duration::from_secs(120);
 /// A window on a computer can stay on screen with nobody there.
 const COUNTS_IDLE: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+
+/// Which apps have a window on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub messenger: bool,
+    pub network: bool,
+    pub other: bool,
+}
+
+impl Shown {
+    pub fn any(self) -> bool {
+        self.messenger || self.network || self.other
+    }
+
+    fn shares(self, with: Self) -> bool {
+        self.messenger && with.messenger || self.network && with.network || self.other && with.other
+    }
+
+    fn letters(self) -> String {
+        [
+            (self.messenger, 'm'),
+            (self.network, 'n'),
+            (self.other, 'o'),
+        ]
+        .iter()
+        .filter_map(|(shown, letter)| shown.then_some(letter))
+        .collect()
+    }
+
+    fn from_letters(letters: &str) -> Self {
+        Self {
+            messenger: letters.contains('m'),
+            network: letters.contains('n'),
+            other: letters.contains('o'),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct AppLock {
@@ -43,6 +83,10 @@ struct Inner {
     locked: bool,
     minutes: Option<u32>,
     visible: bool,
+    /// The apps on screen, or those that were when the last one left.
+    shown: Shown,
+    /// It left for a file picker or camera it opened itself.
+    picking: bool,
     /// When a window was last on screen, or last used.
     seen: ContinuousInstant,
     challenge: Option<([u8; 32], ContinuousInstant)>,
@@ -55,6 +99,8 @@ impl Default for Inner {
             locked: false,
             minutes: Some(DEFAULT_LOCK_MINUTES),
             visible: false,
+            shown: Shown::default(),
+            picking: false,
             seen: ContinuousInstant::now(),
             challenge: None,
         }
@@ -69,8 +115,19 @@ impl Inner {
         if self.visible {
             (COUNTS_IDLE && minutes > 0).then_some(away)
         } else {
-            Some(away.max(GRACE))
+            Some(away.max(if self.picking { PICKING } else { GRACE }))
         }
+    }
+
+    /// Whether `back` returning locks it: "Right away" allows a move to the
+    /// other app, not leaving one and coming back to it.
+    fn returns_locked(&self, back: Shown) -> bool {
+        self.passcode
+            && !self.locked
+            && !self.visible
+            && !self.picking
+            && self.minutes == Some(0)
+            && self.shown.shares(back)
     }
 
     fn left(&self, now: ContinuousInstant) -> Option<Duration> {
@@ -133,7 +190,10 @@ fn folded_minutes(auto_lock_secs: u64) -> Option<u32> {
     LOCK_MINUTES
         .iter()
         .copied()
+        // A computer's window stays open while other apps are used.
+        .filter(|choice| *choice > 0 || !COUNTS_IDLE)
         .rfind(|choice| u64::from(*choice) <= minutes)
+        .or(Some(DEFAULT_LOCK_MINUTES))
 }
 
 impl AppState {
@@ -150,13 +210,17 @@ impl AppState {
             && opened::key(app_dir).is_ok()
             && opened::set_left(app_dir, Left::Open).is_ok();
         let locked = passcode && !typed && left != Left::Open;
-        let away = db::get_setting(&self.db, SEEN_SETTING)
-            .and_then(|secs| secs.parse::<u64>().ok())
+        let seen = db::get_setting(&self.db, SEEN_SETTING).unwrap_or_default();
+        let (secs, shown) = seen.split_once(' ').unwrap_or((&seen, ""));
+        let away = secs
+            .parse::<u64>()
+            .ok()
             .map(|secs| boot::uptime().saturating_sub(Duration::from_secs(secs)));
         let mut inner = Inner {
             passcode,
             locked,
             minutes: stored_minutes(db::get_setting(&self.db, MINUTES_SETTING).as_deref()),
+            shown: Shown::from_letters(shown),
             ..Inner::default()
         };
         if !typed && inner.settle_after(away) {
@@ -170,19 +234,20 @@ impl AppState {
 
     /// Keep when the app was last seen, for a host that starts after this one.
     pub fn keep_app_lock_seen(&self) {
-        let ago = {
+        let (ago, shown) = {
             let inner = self.app_lock.inner();
             if !inner.passcode {
                 return;
             }
-            if inner.visible && !COUNTS_IDLE {
+            let ago = if inner.visible && !COUNTS_IDLE {
                 Duration::ZERO
             } else {
                 ContinuousInstant::now().duration_since(inner.seen)
-            }
+            };
+            (ago, inner.shown.letters())
         };
         let seen = boot::uptime().saturating_sub(ago).as_secs();
-        self.keep(SEEN_SETTING, &seen.to_string());
+        self.keep(SEEN_SETTING, &format!("{seen} {shown}"));
     }
 
     /// The same on every change, or that a window is on screen now.
@@ -232,13 +297,21 @@ impl AppState {
         inner.locked || inner.left(ContinuousInstant::now()) == Some(Duration::ZERO)
     }
 
-    pub fn app_windows_visible(&self, visible: bool) {
+    pub fn app_windows_shown(&self, shown: Shown) {
         // Before the return counts as being back.
         self.app_locked();
+        let visible = shown.any();
+        if visible {
+            self.app_returns(shown);
+        }
         let moved = {
             let mut inner = self.app_lock.inner();
             if inner.visible || visible {
                 inner.seen = ContinuousInstant::now();
+            }
+            if visible {
+                inner.shown = shown;
+                inner.picking = false;
             }
             std::mem::replace(&mut inner.visible, visible) != visible
         };
@@ -246,6 +319,18 @@ impl AppState {
             self.note_app_lock_seen();
         }
         self.app_lock.changed.notify_one();
+    }
+
+    /// `back` is on screen again, or asks about the lock before it says so.
+    pub fn app_returns(&self, back: Shown) {
+        if self.app_lock.inner().returns_locked(back) {
+            self.lock_app();
+        }
+    }
+
+    /// The window about to leave opened a file picker or camera.
+    pub fn app_picking(&self) {
+        self.app_lock.inner().picking = true;
     }
 
     pub fn app_in_use(&self) {
@@ -514,6 +599,34 @@ mod tests {
     }
 
     #[test]
+    fn right_away_locks_the_app_that_comes_back_and_not_the_other_one() {
+        let messenger = Shown {
+            messenger: true,
+            ..Shown::default()
+        };
+        let network = Shown {
+            network: true,
+            ..Shown::default()
+        };
+        let mut left = at(Some(0), false);
+        left.shown = network;
+        assert!(left.returns_locked(network));
+        assert!(!left.returns_locked(messenger));
+        left.minutes = Some(5);
+        assert!(!left.returns_locked(network));
+        left.minutes = Some(0);
+        left.picking = true;
+        assert!(!left.returns_locked(network));
+        assert_eq!(left.after(), Some(PICKING));
+        let mut open = at(Some(0), true);
+        open.shown = network;
+        assert!(!open.returns_locked(network), "already on screen");
+        for shown in [Shown::default(), messenger, network] {
+            assert_eq!(Shown::from_letters(&shown.letters()), shown);
+        }
+    }
+
+    #[test]
     fn a_window_nobody_uses_counts_as_away_on_a_computer() {
         assert_eq!(at(Some(5), true).after(), Some(Duration::from_secs(300)));
         assert_eq!(at(Some(0), true).after(), None);
@@ -538,7 +651,7 @@ mod tests {
     fn an_auto_lock_choice_folds_to_the_nearest_shorter_one() {
         for (secs, minutes) in [
             (0, None),
-            (60, Some(0)),
+            (60, Some(if COUNTS_IDLE { 5 } else { 0 })),
             (300, Some(5)),
             (900, Some(10)),
             (1800, Some(30)),

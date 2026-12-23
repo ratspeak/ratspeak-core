@@ -269,7 +269,7 @@ assert.deepStrictEqual(JSON.parse(JSON.stringify(legal.agreement())), [
     { id: 'data', name: 'Your data', summary: 'A short summary for this app.', version: '2026-11-22',
         change: 'It now uses the name Ratspeak Core and covers reaching your computers through its VPN.', phrase: '“Your data”' },
     { id: 'terms', name: 'Terms of Use', summary: 'What you agree to.', version: '2026-11-22',
-        change: 'They now cover Ratspeak Core, and each app asks you to agree when you first use it.', phrase: '' },
+        change: 'They now cover Ratspeak Core as well as Ratspeak.', phrase: '' },
     { id: 'privacy', name: 'Privacy Policy', summary: 'What leaves your device, and when.', version: '2026-11-29',
         change: 'It now covers the camera, the public map, and update checks.', phrase: '' },
     { id: 'guidelines', name: 'Community Guidelines', summary: 'How to treat people.', version: '2026-11-22',
@@ -299,7 +299,7 @@ assert(!privacy.includes('Ratspeak stores information locally'), 'the company st
 // The Terms (2026-11-22): both apps, agreed in the app rather than through the channel notice, what changed.
 const terms = legal.documents.terms;
 assert.strictEqual(terms.version, '2026-11-22', 'its effective date');
-assert.strictEqual(terms.changes.lead, 'They now cover Ratspeak Core, and each app asks you to agree when you first use it.');
+assert.strictEqual(terms.changes.lead, 'They now cover Ratspeak Core as well as Ratspeak.');
 assert(terms.changes.summary.includes('instead of through the public-channel notice. The rules themselves have not changed.'));
 assert(terms.intro.startsWith('These terms cover the Ratspeak and Ratspeak Core apps'));
 ['By installing or using Ratspeak or Ratspeak Core, agreeing when either app asks you to, or using an official Ratspeak service, you agree to these Terms',

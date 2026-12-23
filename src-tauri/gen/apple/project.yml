@@ -79,7 +79,7 @@ targets:
         # The tunnel inherits this app's Bluetooth permission.
         NSBluetoothAlwaysUsageDescription: Ratspeak Core uses Bluetooth to connect to radios and nearby phones when you turn them on.
         NSCameraUsageDescription: Ratspeak Core uses the camera to scan the QR code of a computer you add.
-        NSFaceIDUsageDescription: Ratspeak Core uses Face ID to unlock when you turn it on.
+        NSFaceIDUsageDescription: Ratspeak and Ratspeak Core share one lock. Each app needs your OK to use Face ID.
         NSLocationWhenInUseUsageDescription: Ratspeak Core uses your approximate location only when you tap Use current location to place a radio you show on the public map.
         # The tunnel has local network access already (TN3179); this covers App Review.
         NSLocalNetworkUsageDescription: Required when you enable a TCP or Local interface in Network settings so Ratspeak Core can reach other nodes on your local network.

@@ -332,7 +332,9 @@ alone, outside the event stream (`seq` 0, never replayed):
   screen. A messenger on screen counts as the device being in the foreground
   (an inbox check is due when it comes forward). The host starts with no
   window: it polls its network every 15 s until a client reports one on
-  screen, then every 2.5 s.
+  screen, then every 2.5 s. With `"visible": false`, an optional
+  `"picking": true` says the app opened a file picker or camera itself, so
+  its lock waits longer.
 - `{"type": "shutdown", "reason": "…"}`: stop the network for every app.
   Honoured from the network app, the messenger (its Shut down) and the CLI;
   the host exits with success, so no supervisor restarts it.

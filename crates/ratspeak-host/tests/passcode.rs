@@ -316,6 +316,41 @@ async fn a_host_that_stops_with_its_window_counts_the_time_away() {
     }
 }
 
+/// "Right away" locks the app that comes back, however soon; a move to the
+/// other app and a trip to the system's file picker are not leaving.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn right_away_locks_the_app_that_was_left() {
+    let root = quiet_root();
+    let (_host, core) = started(root.path()).await;
+    set_up(&core, "Sam").await;
+    let (messenger, _events) = connect(root.path(), ClientKind::Messenger).await;
+    call(&core, "set_app_passcode", json!({ "passcode": PASSCODE })).await;
+    call(&core, "set_app_lock_minutes", json!({ "minutes": 0 })).await;
+    let locked = async |client: &HostClient| {
+        call(client, "api_app_lock", json!({})).await["locked"] == json!(true)
+    };
+    let seen = |seen: bool| json!({ "args": { "foreground": seen } });
+
+    call(&core, "api_set_foreground", seen(true)).await;
+    call(&core, "api_set_foreground", seen(false)).await;
+    call(&messenger, "api_set_foreground", seen(true)).await;
+    assert!(!locked(&messenger).await, "a move to the other app");
+
+    call(&messenger, "api_set_foreground", seen(false)).await;
+    call(&messenger, "api_set_foreground", seen(true)).await;
+    assert!(locked(&messenger).await, "the same app came back");
+    assert!(locked(&core).await, "one lock for both");
+    assert_eq!(unlock(&messenger, PASSCODE).await["ok"], json!(true));
+
+    messenger.leave_to_pick().await.unwrap();
+    call(&messenger, "api_set_foreground", seen(true)).await;
+    assert!(!locked(&messenger).await, "its own file picker");
+
+    // Its page may ask before its window says it is back.
+    call(&messenger, "api_set_foreground", seen(false)).await;
+    assert!(locked(&messenger).await);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_apps_key_opens_what_locked_by_itself() {
     let root = quiet_root();

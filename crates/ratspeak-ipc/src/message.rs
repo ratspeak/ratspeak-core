@@ -152,6 +152,9 @@ pub enum ClientMessage {
     },
     SetVisibility {
         visible: bool,
+        /// It leaves for a file picker or camera it opened itself.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        picking: bool,
     },
     FileResolve {
         id: u64,
