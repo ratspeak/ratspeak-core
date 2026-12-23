@@ -12,12 +12,14 @@ changes that materially affect how an artifact is reproduced.
 - On iPhone, Settings › Privacy can keep a copy of the key in iCloud Keychain, so a new iPhone restored from a backup opens your data by itself. It’s off until you turn it on.
 - Network reminds you to save your recovery phrase until you do, or close the reminder.
 - One passcode locks both apps, if you want one, and Face ID, Touch ID, or your fingerprint opens them. After a restart, type it once.
+- Radios can use a network name and passphrase, for private networks. They’re in the radio’s settings.
 - If a Ratspeak 1.x database is damaged, the update keeps everything that still reads, saves the original, and tells you what couldn't be read.
 
 ### Fixed and improved
 
 - Ratspeak Core on iPhone handles busier networks, with hundreds of connections and thousands of destinations.
 - Unlocking on iPhone works no matter how busy the network is.
+- Radios and Local Network keep a network name and passphrase from the config file when you pause and resume them.
 - Photos and files attach right away after Ratspeak restarts.
 - Agreeing to the policies takes one checkbox, and what you agreed to in Ratspeak isn’t asked again.
 - On phones, the “Tap and hold to announce” tip no longer floats over the app.

@@ -1350,6 +1350,10 @@ function _rnodeStep2Html(editIface) {
                 _netdlgTextField('rnode-airtime-long', 'Airtime limit, long term', { placeholder: 'No limit', mode: 'decimal', unit: '%' }) +
             '</div><p class="ui-help">Change these only when every radio on the link uses the same values.</p></div>' +
         '</div>' +
+        '<div class="ui-group">' +
+            _netdlgSwitch('rnode-ifac', 'Network name and passphrase', 'Every radio on a private network needs the same ones.', _ifaceHasIfac(editIface)) +
+            _ifacFieldsHtml('rnode', editIface, _ifaceHasIfac(editIface), 'Optional', false, 8) +
+        '</div>' +
         (editIface ? _rnodePublicMapHtml() : '') +
         _netdlgNoticeSlot();
 }
@@ -1559,6 +1563,10 @@ function _rnodeDialogInput(e) {
 }
 
 function _rnodeDialogChange(e) {
+    if (e.target.id === 'rnode-ifac') {
+        _ifacSyncFields('rnode');
+        return;
+    }
     if (e.target.id !== 'rnode-public-map-enabled') return;
     if (e.target.checked) {
         e.target.checked = false;
@@ -2012,6 +2020,8 @@ function submitRnodeInterface() {
         _netdlgFieldError(radioSettings.field, radioSettings.error);
         return;
     }
+    if (!_ifacGuardEmpty('rnode')) return;
+    var ifacArgs = _ifacApplyArgs('rnode', {});
 
     var publicMapSettings = null;
     if (_rnodeEditContext) {
@@ -2076,6 +2086,7 @@ function submitRnodeInterface() {
         if (radioSettings.customParams) loraArgs.custom_params = true;
         if (radioSettings.airtimeShort !== null) loraArgs.airtime_limit_short = radioSettings.airtimeShort;
         if (radioSettings.airtimeLong !== null) loraArgs.airtime_limit_long = radioSettings.airtimeLong;
+        Object.assign(loraArgs, ifacArgs);
         if (isEdit) {
             loraArgs.old_name = _rnodeEditContext.oldName;
             loraArgs.public_map = publicMapSettings || { enabled: false };
@@ -2299,7 +2310,7 @@ function _ifaceHasIfac(iface) {
 
 // The fields under the "Network name and passphrase" switch (<prefix>-ifac). Only the size
 // override stays behind developer mode; the runtime keeps a stored size the form leaves out.
-function _ifacFieldsHtml(prefix, iface, on, passphraseHint, twoUp) {
+function _ifacFieldsHtml(prefix, iface, on, passphraseHint, twoUp, defaultSize) {
     var fields = _netdlgTextField(prefix + '-ifac-network-name', 'Network name', {
         value: iface ? _ifaceIfacNetworkName(iface) : '', placeholder: 'Optional', max: 128
     }) + _netdlgTextField(prefix + '-ifac-passphrase', 'Passphrase', {
@@ -2308,7 +2319,7 @@ function _ifacFieldsHtml(prefix, iface, on, passphraseHint, twoUp) {
     return '<div class="ui-prop settings-prop-stack" id="' + prefix + '-ifac-fields"' + (on ? '' : ' hidden') + '>' +
         (twoUp ? '<div class="netdlg-two">' + fields + '</div>' : fields) +
         _netdlgTextField(prefix + '-ifac-size', 'IFAC size', {
-            value: iface ? _ifaceString(iface, 'ifac_size', '') : '', placeholder: '16', mode: 'numeric', max: 2, unit: 'bytes',
+            value: iface ? _ifaceString(iface, 'ifac_size', '') : '', placeholder: String(defaultSize || 16), mode: 'numeric', max: 2, unit: 'bytes',
             attrs: ' data-netdlg-dev' + (_developerModeEnabled() ? '' : ' hidden')
         }) +
     '</div>';

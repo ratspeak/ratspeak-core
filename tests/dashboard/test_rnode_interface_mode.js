@@ -71,4 +71,42 @@ assert(!modalSource.includes("RS.invoke('api_rnode_default_name'"),
 assert(modalSource.includes("nameInput.value = 'RNode';"),
     'USB-only setup must use an honest editable fallback when no advertisement is observable');
 
+// A radio carries the same network name and passphrase switch as a server, with nothing hidden
+// behind developer mode but the size, and the reference's 8-byte tag as its default.
+var ifacStart = modalSource.indexOf('function _ifaceIfacNetworkName');
+var ifacEnd = modalSource.indexOf('// ------------------------------------------------------------------ Add your own server');
+assert(ifacStart >= 0 && ifacEnd > ifacStart, 'missing IFAC helpers');
+var fields = {};
+var ifacContext = {
+    Number: Number, String: String,
+    document: { getElementById: function(id) { return fields[id] || null; } },
+    _developerModeEnabled: function() { return false; },
+    _ifaceString: function(iface, key, fallback) { return iface && iface[key] != null ? String(iface[key]) : fallback; },
+    _netdlgValue: function(id) { return (fields[id] || {}).value || ''; },
+    _netdlgFieldError: function(id, message) { ifacContext.error = [id, message]; return false; },
+    _netdlgTextField: function(id, label, o) {
+        return '<' + id + '|' + o.value + '|' + o.placeholder + '|' + (o.type || 'text') + (o.attrs || '') + '>';
+    }
+};
+vm.runInNewContext(modalSource.slice(ifacStart, ifacEnd), ifacContext, { filename: 'rnode-ifac.js' });
+var saved = { network_name: 'valley', passphrase: 'orchard' };
+var html8 = ifacContext._ifacFieldsHtml('rnode', saved, true, 'Optional', false, 8);
+assert(html8.includes('<rnode-ifac-network-name|valley|Optional|text>'));
+assert(html8.includes('<rnode-ifac-passphrase|orchard|Optional|password>'));
+assert(html8.includes('<rnode-ifac-size||8|text data-netdlg-dev hidden>'));
+assert(ifacContext._ifacFieldsHtml('connect', null, false, '').includes('<connect-ifac-size||16|'));
+fields = { 'rnode-ifac': { checked: true } };
+assert.strictEqual(ifacContext._ifacGuardEmpty('rnode'), false, 'the switch on with neither field filled stops the save');
+assert.strictEqual(ifacContext.error[0], 'rnode-ifac-network-name');
+fields['rnode-ifac-passphrase'] = { value: 'orchard' };
+assert.strictEqual(ifacContext._ifacGuardEmpty('rnode'), true);
+assert.strictEqual(JSON.stringify(ifacContext._ifacApplyArgs('rnode', {})),
+    '{"ifac_enabled":true,"ifac_network_name":"","ifac_passphrase":"orchard"}');
+fields['rnode-ifac'].checked = false;
+assert.strictEqual(JSON.stringify(ifacContext._ifacApplyArgs('rnode', {})),
+    '{"ifac_enabled":false,"ifac_network_name":"","ifac_passphrase":""}', 'off clears a saved pair');
+var submit = modalSource.slice(modalSource.indexOf('function submitRnodeInterface()'), modalSource.indexOf("RS.invoke(loraCommand, { args: loraArgs })"));
+assert(submit.includes("if (!_ifacGuardEmpty('rnode')) return;") && submit.includes('Object.assign(loraArgs, ifacArgs);'),
+    'both adding and editing a radio send the pair');
+
 console.log('RNode interface mode tests passed');

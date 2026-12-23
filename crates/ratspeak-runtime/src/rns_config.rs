@@ -1102,6 +1102,7 @@ fn safe_rnode_args(args: RnodeInterfaceArgs<'_>) -> bool {
         && safe_optional_scalar(args.region_key)
         && safe_optional_scalar(args.preset_key)
         && safe_public_map_args(args.public_map)
+        && args.ifac.is_none_or(safe_ifac_args)
 }
 
 pub fn normalize_rnode_interface_mode(mode: Option<&str>) -> Option<&'static str> {
@@ -1234,6 +1235,8 @@ pub struct RnodeInterfaceArgs<'a> {
     pub airtime_limit_short: Option<f64>,
     pub airtime_limit_long: Option<f64>,
     pub public_map: RnodePublicMapArgs<'a>,
+    /// `None` leaves a saved radio's IFAC lines as they are.
+    pub ifac: Option<InterfaceIfacArgs<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -2118,6 +2121,7 @@ fn rnode_interface_block(args: RnodeInterfaceArgs<'_>) -> String {
         airtime_limit_short,
         airtime_limit_long,
         public_map,
+        ifac,
     } = args;
     let mode = rnode_interface_mode_passthrough(mode);
 
@@ -2130,6 +2134,7 @@ fn rnode_interface_block(args: RnodeInterfaceArgs<'_>) -> String {
     if let Some(v) = airtime_limit_long {
         block.push_str(&format!("    airtime_limit_long = {v}\n"));
     }
+    append_ifac_fields(&mut block, ifac.unwrap_or_default());
     append_public_map_fields(&mut block, public_map);
     if let Some(region_key) = region_key {
         block.push_str(&format!("    ratspeak_region = {region_key}\n"));
@@ -2470,7 +2475,11 @@ pub fn update_rnode_interface_with_usb_selector(
         old_name,
         args.name,
         &block,
-        &[COMMON_OWNED_KEYS, RNODE_OWNED_KEYS],
+        if args.ifac.is_some() {
+            &[COMMON_OWNED_KEYS, IFAC_OWNED_KEYS, RNODE_OWNED_KEYS]
+        } else {
+            &[COMMON_OWNED_KEYS, RNODE_OWNED_KEYS]
+        },
         true,
     )
 }
@@ -4230,6 +4239,7 @@ mod tests {
                 airtime_limit_short: None,
                 airtime_limit_long: None,
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
 
@@ -4250,6 +4260,7 @@ mod tests {
                 airtime_limit_short: None,
                 airtime_limit_long: None,
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
 
@@ -4428,6 +4439,7 @@ mod tests {
             airtime_limit_short: None,
             airtime_limit_long: None,
             public_map: RnodePublicMapArgs::default(),
+            ifac: None,
         }
     }
 
@@ -4663,6 +4675,7 @@ mod tests {
                 airtime_limit_short: Some(33.0),
                 airtime_limit_long: Some(3.5),
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
 
@@ -4705,6 +4718,7 @@ mod tests {
                     longitude: Some(-104.99),
                     discovery_name: Some("Alice"),
                 },
+                ifac: None,
             },
         ));
 
@@ -4741,6 +4755,7 @@ mod tests {
                     longitude: Some(-104.99),
                     discovery_name: Some("Alice"),
                 },
+                ifac: None,
             },
         ));
 
@@ -4761,6 +4776,7 @@ mod tests {
                 airtime_limit_short: None,
                 airtime_limit_long: None,
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
 
@@ -4797,6 +4813,7 @@ mod tests {
                     longitude: Some(-104.99),
                     discovery_name: Some("Alice"),
                 },
+                ifac: None,
             },
         ));
         assert!(!read_config(&dir).unwrap().contains("Bad Map Radio"));
@@ -4823,6 +4840,7 @@ mod tests {
                 airtime_limit_short: None,
                 airtime_limit_long: None,
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
 
@@ -4855,6 +4873,7 @@ mod tests {
                 airtime_limit_short: None,
                 airtime_limit_long: None,
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
 
@@ -4883,6 +4902,7 @@ mod tests {
                 airtime_limit_short: None,
                 airtime_limit_long: None,
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
 
@@ -4911,6 +4931,7 @@ mod tests {
                 airtime_limit_short: None,
                 airtime_limit_long: None,
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
         assert!(read_config(&dir).unwrap().contains("[interfaces]"));
@@ -4965,6 +4986,7 @@ mod tests {
                 airtime_limit_short: None,
                 airtime_limit_long: None,
                 public_map: RnodePublicMapArgs::default(),
+                ifac: None,
             },
         ));
 
@@ -5334,6 +5356,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn radio_ifac_is_written_kept_when_absent_and_cleared() {
+        let dir = temp_config_dir();
+        let section = |dir: &Path| {
+            let parsed = rns_runtime::config::Config::parse(&read_config(dir).unwrap()).unwrap();
+            let section = parsed.subsection("interfaces", "Field").unwrap();
+            (
+                section.get("network_name").map(str::to_owned),
+                section.get("passphrase").map(str::to_owned),
+                rns_runtime::config::ifac::parse_ifac_size(section).unwrap(),
+            )
+        };
+        let radio = |frequency, ifac| RnodeInterfaceArgs {
+            ifac,
+            ..test_rnode_args("Field", "ble://00:11:22:33:44:55", frequency)
+        };
+        let named = InterfaceIfacArgs {
+            network_name: Some("valley"),
+            passphrase: Some("orchard"),
+            ifac_size: Some(8),
+        };
+        let set = (
+            Some("valley".to_string()),
+            Some("orchard".to_string()),
+            Some(8),
+        );
+        assert!(add_rnode_interface(&dir, radio(868_000_000, Some(named))));
+        assert_eq!(section(&dir), set);
+        assert!(update_rnode_interface(
+            &dir,
+            "Field",
+            radio(915_000_000, None)
+        ));
+        assert_eq!(section(&dir), set);
+        assert!(update_rnode_interface(
+            &dir,
+            "Field",
+            radio(915_000_000, Some(InterfaceIfacArgs::default()))
+        ));
+        assert_eq!(section(&dir), (None, None, None));
+        let unsafe_name = InterfaceIfacArgs {
+            network_name: Some("valley\nenabled = false"),
+            ..Default::default()
+        };
+        assert!(!update_rnode_interface(
+            &dir,
+            "Field",
+            radio(915_000_000, Some(unsafe_name))
+        ));
     }
 
     #[test]

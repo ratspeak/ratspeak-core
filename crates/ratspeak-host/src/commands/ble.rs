@@ -2194,7 +2194,8 @@ pub async fn apply_ble_rnode_bridge_ready(
                     Some(rnode_context) => {
                         let rns = rnode_context.handle().clone();
                         let rnode_activity_origin = rnode_context.origin();
-                        let result = rns_runtime::reticulum::spawn_ble_rnode_runtime_native_with_config_and_options(
+                        let result =
+                            rns_runtime::reticulum::spawn_ble_rnode_runtime_native_with_ifac(
                                 &rns,
                                 rns_runtime::interface_factory::BleRNodeInterfaceConfig {
                                     name: name.clone(),
@@ -2219,6 +2220,7 @@ pub async fn apply_ble_rnode_bridge_ready(
                                 },
                                 tcp_port,
                                 ble_rnode_startup_options(),
+                                crate::commands::interfaces::saved_radio_ifac(&state_arc, &name),
                             )
                             .await
                             .map_err(|error| error.to_string());

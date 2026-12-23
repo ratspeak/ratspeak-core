@@ -945,7 +945,10 @@ async fn reconcile_android_auto_interfaces(
     if !ratspeak_runtime::network_ownership::local_interfaces_allowed(&state) {
         return;
     }
-    let auto_configs: Vec<rns_interface::auto::AutoInterfaceConfig> = {
+    let auto_configs: Vec<(
+        rns_interface::auto::AutoInterfaceConfig,
+        InterfaceIfacSettings,
+    )> = {
         let config_dir = active_rns_config_dir(&state);
         let v = crate::rns_config::get_all_interfaces(&config_dir);
         v.get("auto")
@@ -953,7 +956,10 @@ async fn reconcile_android_auto_interfaces(
             .map(|arr| {
                 arr.iter()
                     .filter(|e| crate::rns_config::interface_entry_enabled(e))
-                    .filter_map(auto_runtime_config_from_entry)
+                    .filter_map(|e| {
+                        auto_runtime_config_from_entry(e)
+                            .map(|config| (config, ifac_settings_from_entry(e)))
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -973,7 +979,7 @@ async fn reconcile_android_auto_interfaces(
         None => return,
     };
 
-    for config in auto_configs {
+    for (config, ifac) in auto_configs {
         if !state.is_current_network_transition(transition) {
             return;
         }
@@ -997,7 +1003,11 @@ async fn reconcile_android_auto_interfaces(
 
         let spawn_res = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            rns_runtime::reticulum::spawn_auto_interface_runtime_with_config(&handle, config),
+            rns_runtime::reticulum::spawn_auto_interface_runtime_with_ifac(
+                &handle,
+                config,
+                ifac.runtime_config(),
+            ),
         )
         .await;
         match spawn_res {
@@ -2958,6 +2968,7 @@ enum EditableInterfaceConfig {
         id_callsign: Option<String>,
         usb_selector: Option<RnodeUsbSelectorSettings>,
         public_map: RnodePublicMapSettings,
+        ifac: InterfaceIfacSettings,
     },
     TcpClient {
         name: String,
@@ -3171,6 +3182,16 @@ fn ifac_settings_from_entry(entry: &Value) -> InterfaceIfacSettings {
         ifac_size: cfg_usize(entry, "ifac_size"),
         unresolved: entry.get("ifac_error").is_some(),
     }
+}
+
+/// The bridge hand-off carries no secret through Kotlin; the start reads it here.
+#[cfg(feature = "ble")]
+pub(super) fn saved_radio_ifac(
+    state: &Arc<AppState>,
+    name: &str,
+) -> Option<rns_runtime::reticulum::RuntimeInterfaceIfacConfig> {
+    find_config_interface(&active_rns_config_dir(state), "rnode", name)
+        .and_then(|entry| ifac_settings_from_entry(&entry).runtime_config())
 }
 
 fn ifac_settings_from_args(
@@ -3763,6 +3784,7 @@ fn rnode_config_from_entry(entry: &Value) -> Option<EditableInterfaceConfig> {
             longitude: cfg_f64(entry, "longitude"),
             discovery_name: cfg_non_empty_str(entry, "discovery_name"),
         },
+        ifac: ifac_settings_from_entry(entry),
     })
 }
 
@@ -3812,21 +3834,24 @@ fn backbone_server_config_from_entry(entry: &Value) -> Option<EditableInterfaceC
 
 enum ResumableInterfaceConfig {
     Editable(EditableInterfaceConfig),
-    Auto(rns_interface::auto::AutoInterfaceConfig),
+    Auto(
+        rns_interface::auto::AutoInterfaceConfig,
+        InterfaceIfacSettings,
+    ),
 }
 
 impl ResumableInterfaceConfig {
     fn name(&self) -> &str {
         match self {
             Self::Editable(config) => config.name(),
-            Self::Auto(config) => &config.name,
+            Self::Auto(config, _) => &config.name,
         }
     }
 
     fn rnode_port(&self) -> Option<&str> {
         match self {
             Self::Editable(config) => config.rnode_port(),
-            Self::Auto(_) => None,
+            Self::Auto(..) => None,
         }
     }
 }
@@ -3844,7 +3869,7 @@ fn editable_interface_class(config: &EditableInterfaceConfig) -> InterfaceClass 
 fn resumable_interface_class(config: &ResumableInterfaceConfig) -> InterfaceClass {
     match config {
         ResumableInterfaceConfig::Editable(config) => editable_interface_class(config),
-        ResumableInterfaceConfig::Auto(_) => InterfaceClass::Auto,
+        ResumableInterfaceConfig::Auto(..) => InterfaceClass::Auto,
     }
 }
 
@@ -3879,7 +3904,7 @@ fn editable_interface_tcp_endpoint(config: &EditableInterfaceConfig) -> Option<(
 fn resumable_interface_tcp_endpoint(config: &ResumableInterfaceConfig) -> Option<(&str, u16)> {
     match config {
         ResumableInterfaceConfig::Editable(config) => editable_interface_tcp_endpoint(config),
-        ResumableInterfaceConfig::Auto(_) => None,
+        ResumableInterfaceConfig::Auto(..) => None,
     }
 }
 
@@ -4173,7 +4198,8 @@ fn resumable_config_from_entry(group: &str, entry: &Value) -> Option<ResumableIn
     }
     match group {
         "rnode" => rnode_config_from_entry(entry).map(ResumableInterfaceConfig::Editable),
-        "auto" => auto_runtime_config_from_entry(entry).map(ResumableInterfaceConfig::Auto),
+        "auto" => auto_runtime_config_from_entry(entry)
+            .map(|config| ResumableInterfaceConfig::Auto(config, ifac_settings_from_entry(entry))),
         "tcp_client" => tcp_client_config_from_entry(entry).map(ResumableInterfaceConfig::Editable),
         "tcp_server" => tcp_server_config_from_entry(entry).map(ResumableInterfaceConfig::Editable),
         "backbone_client" => {
@@ -4790,6 +4816,7 @@ mod android_ble_owner_policy_tests {
             airtime_limit_short: None,
             airtime_limit_long: None,
             public_map: crate::rns_config::RnodePublicMapArgs::default(),
+            ifac: None,
         };
         // Each add passes the owner check with the other kind enabled, and keeps it.
         for (name, port) in [
@@ -4819,7 +4846,7 @@ mod android_ble_owner_policy_tests {
     }
 
     #[test]
-    fn resumable_rnode_retains_station_id_fields() {
+    fn resumable_rnode_retains_station_id_and_ifac() {
         let entry = json!({
             "name": "Field Radio",
             "port": "androidusb://opaque",
@@ -4830,14 +4857,22 @@ mod android_ble_owner_policy_tests {
             "txpower": "14",
             "id_interval": "600",
             "id_callsign": "N0CALL-7",
+            "network_name": "valley",
+            "passphrase": "orchard",
         });
         let config = rnode_config_from_entry(&entry).expect("resumable RNode config");
         match config {
             EditableInterfaceConfig::RNode {
                 id_interval,
                 id_callsign,
+                ifac,
                 ..
             } => {
+                let ifac = ifac
+                    .runtime_config()
+                    .expect("a resumed radio keeps its IFAC");
+                assert_eq!(ifac.network_name.as_deref(), Some("valley"));
+                assert_eq!(ifac.passphrase.as_deref(), Some("orchard"));
                 assert_eq!(id_interval, Some(600));
                 assert_eq!(id_callsign.as_deref(), Some("N0CALL-7"));
             }
@@ -5023,6 +5058,7 @@ async fn spawn_editable_interface(
             id_callsign,
             usb_selector,
             public_map: _,
+            ifac,
         } => {
             #[cfg(not(target_os = "android"))]
             let _ = (usb_selector, id_interval, id_callsign);
@@ -5071,6 +5107,7 @@ async fn spawn_editable_interface(
                 mode,
                 airtime_limit_short,
                 airtime_limit_long,
+                ifac,
             );
 
             if port.starts_with("ble://") {
@@ -5123,7 +5160,7 @@ async fn spawn_editable_interface(
                 #[cfg(all(feature = "ble", not(target_os = "android")))]
                 {
                     let spawned =
-                        rns_runtime::reticulum::spawn_ble_rnode_runtime_observed_with_options(
+                        rns_runtime::reticulum::spawn_ble_rnode_runtime_observed_with_ifac(
                             &handle,
                             rns_runtime::reticulum::BleRnodeRuntimeArgs {
                                 name,
@@ -5141,6 +5178,7 @@ async fn spawn_editable_interface(
                                 flow_control: false,
                             },
                             ble_rnode_startup_options(),
+                            ifac.runtime_config(),
                         )
                         .await
                         .map_err(|error| error.to_string())?;
@@ -5189,10 +5227,11 @@ async fn spawn_editable_interface(
                         id_callsign.as_deref(),
                     );
                     let spawned =
-                        rns_runtime::reticulum::spawn_android_usb_rnode_runtime_with_config_and_options(
+                        rns_runtime::reticulum::spawn_android_usb_rnode_runtime_with_ifac(
                             &handle,
                             config,
                             RNodeStartupOptions::default(),
+                            ifac.runtime_config(),
                         )
                         .await
                         .map_err(|error| error.to_string())?;
@@ -5222,7 +5261,7 @@ async fn spawn_editable_interface(
                     return Err("Serial RNode unsupported on this build".to_string());
                 }
 
-                let spawned = rns_runtime::reticulum::spawn_rnode_runtime_observed_with_options(
+                let spawned = rns_runtime::reticulum::spawn_rnode_runtime_observed_with_ifac(
                     &handle,
                     rns_runtime::reticulum::RnodeRuntimeArgs {
                         name,
@@ -5238,6 +5277,7 @@ async fn spawn_editable_interface(
                         flow_control: false,
                     },
                     RNodeStartupOptions::default(),
+                    ifac.runtime_config(),
                 )
                 .await
                 .map_err(|error| error.to_string())?;
@@ -5372,15 +5412,16 @@ async fn spawn_resumable_interface(
         ResumableInterfaceConfig::Editable(config) => {
             spawn_editable_interface(state, activity_fence, config, rnode_lease).await
         }
-        ResumableInterfaceConfig::Auto(config) => {
+        ResumableInterfaceConfig::Auto(config, ifac) => {
             let Some(handle) = runtime_handle(state) else {
                 return Ok(InterfaceSpawnOutcome::configured_only(
                     "Config saved (RNS not running)",
                 ));
             };
-            let id = rns_runtime::reticulum::spawn_auto_interface_runtime_with_config(
+            let id = rns_runtime::reticulum::spawn_auto_interface_runtime_with_ifac(
                 &handle,
                 config.clone(),
+                ifac.runtime_config(),
             )
             .await?;
             state.publish_local_network_active(true);
@@ -6456,6 +6497,7 @@ pub async fn add_lora_interface(
         airtime_limit_long: args.airtime_limit_long,
     })?;
     let mode = normalize_lora_interface_mode(args.mode.as_deref())?;
+    let ifac = ifac_settings_from_args(&args.ifac, None)?;
     let runtime_mode = rnode_runtime_mode(mode);
     #[cfg(target_os = "android")]
     let android_usb_selector = if let Some(device_name) = port.strip_prefix("androidusb://") {
@@ -6556,6 +6598,7 @@ pub async fn add_lora_interface(
                     airtime_limit_short: radio.airtime_limit_short,
                     airtime_limit_long: radio.airtime_limit_long,
                     public_map: crate::rns_config::RnodePublicMapArgs::default(),
+                    ifac: Some(ifac.config_args()),
                 },
                 usb_selector_args,
             );
@@ -6691,10 +6734,11 @@ pub async fn add_lora_interface(
                     None,
                     None,
                 );
-                match rns_runtime::reticulum::spawn_android_usb_rnode_runtime_with_config_and_options(
+                match rns_runtime::reticulum::spawn_android_usb_rnode_runtime_with_ifac(
                     &rns,
                     config,
                     RNodeStartupOptions::default(),
+                    ifac.runtime_config(),
                 )
                 .await
                 .map_err(|error| error.to_string())
@@ -7015,7 +7059,7 @@ pub async fn add_lora_interface(
                     if !st.is_current_rnode_lifecycle_operation(&operation_lease) {
                         return;
                     }
-                    match rns_runtime::reticulum::spawn_ble_rnode_runtime_observed_with_options(
+                    match rns_runtime::reticulum::spawn_ble_rnode_runtime_observed_with_ifac(
                         &rns,
                         rns_runtime::reticulum::BleRnodeRuntimeArgs {
                             name: &name,
@@ -7033,6 +7077,7 @@ pub async fn add_lora_interface(
                             flow_control: false,
                         },
                         ble_rnode_startup_options(),
+                        ifac.runtime_config(),
                     )
                     .await
                     .map_err(|error| error.to_string())
@@ -7085,6 +7130,7 @@ pub async fn add_lora_interface(
                                                         airtime_limit_long: radio
                                                             .airtime_limit_long,
                                                         public_map: crate::rns_config::RnodePublicMapArgs::default(),
+                                                        ifac: Some(ifac.config_args()),
                                                     },
                                                 )
                                         });
@@ -7377,7 +7423,7 @@ pub async fn add_lora_interface(
                 if !st.is_current_rnode_lifecycle_operation(&operation_lease) {
                     return;
                 }
-                match rns_runtime::reticulum::spawn_rnode_runtime_observed_with_options(
+                match rns_runtime::reticulum::spawn_rnode_runtime_observed_with_ifac(
                     &rns,
                     rns_runtime::reticulum::RnodeRuntimeArgs {
                         name: &name_owned,
@@ -7393,6 +7439,7 @@ pub async fn add_lora_interface(
                         flow_control: false,
                     },
                     RNodeStartupOptions::default(),
+                    ifac.runtime_config(),
                 )
                 .await
                 .map_err(|error| error.to_string())
@@ -7771,6 +7818,12 @@ pub async fn update_lora_interface(
             },
             RnodePublicMapUpdate::Set(public_map) => public_map.clone(),
         };
+        let existing_ifac = ifac_settings_from_entry(&old_entry);
+        let ifac = if args.ifac.ifac_enabled.is_some() {
+            ifac_settings_from_args(&args.ifac, Some(&existing_ifac))?
+        } else {
+            existing_ifac
+        };
         let existing_mode = cfg_rnode_mode(&old_entry);
         let mode = resolve_lora_update_mode(requested_mode, &existing_mode);
         // Lease creation and the config mutation share the same serialization
@@ -7804,6 +7857,7 @@ pub async fn update_lora_interface(
                 airtime_limit_short: radio.airtime_limit_short,
                 airtime_limit_long: radio.airtime_limit_long,
                 public_map: public_map.config_args(),
+                ifac: args.ifac.ifac_enabled.map(|_| ifac.config_args()),
             },
             usb_selector_args,
         ) {
@@ -7826,10 +7880,11 @@ pub async fn update_lora_interface(
             previous_revision,
             expected_revision,
             mode,
+            ifac,
             operation_lease,
         ))
     });
-    let (old_runtime, previous_revision, expected_revision, mode, operation_lease) =
+    let (old_runtime, previous_revision, expected_revision, mode, ifac, operation_lease) =
         match update_result {
             Ok(result) => result,
             Err(error) => {
@@ -7872,6 +7927,7 @@ pub async fn update_lora_interface(
             },
             RnodePublicMapUpdate::Set(public_map) => public_map,
         },
+        ifac,
     };
     emit_hub_interfaces(
         &state_arc,

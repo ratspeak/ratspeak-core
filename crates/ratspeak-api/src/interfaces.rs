@@ -235,6 +235,8 @@ pub struct AddLoraArgs {
     pub airtime_limit_short: Option<f64>,
     #[serde(default)]
     pub airtime_limit_long: Option<f64>,
+    #[serde(flatten)]
+    pub ifac: InterfaceIfacFields,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -268,6 +270,8 @@ pub struct UpdateLoraArgs {
     pub airtime_limit_long: Option<f64>,
     #[serde(default)]
     pub public_map: Option<UpdateLoraPublicMapArgs>,
+    #[serde(flatten)]
+    pub ifac: InterfaceIfacFields,
 }
 
 /// Where the radio appears on the public map, if anywhere.

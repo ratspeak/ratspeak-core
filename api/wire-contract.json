@@ -3276,6 +3276,40 @@
             "null"
           ]
         },
+        "ifac_enabled": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ifac_network_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ifac_passphrase": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ifac_size": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "mode": {
           "default": null,
           "type": [
@@ -9089,6 +9123,40 @@
         "frequency": {
           "default": null,
           "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ifac_enabled": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ifac_network_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ifac_passphrase": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ifac_size": {
+          "default": null,
+          "format": "uint",
           "minimum": 0,
           "type": [
             "integer",
