@@ -93,7 +93,7 @@ async fn a_locked_app_keeps_everything_until_its_passcode() {
     let lock = call(&client, "set_app_passcode", json!({ "passcode": PASSCODE })).await;
     assert_eq!(lock["passcode"], true, "{lock}");
     assert_eq!(lock["locked"], false);
-    assert_eq!(lock["minutes"], 5);
+    assert_eq!(lock["minutes"], 15);
 
     // Changing it takes the one there is.
     let changed = refused(
@@ -316,7 +316,7 @@ async fn a_host_that_stops_with_its_window_counts_the_time_away() {
     }
 }
 
-/// "Right away" locks the app that comes back, however soon; a move to the
+/// "Immediately" locks the app that comes back, however soon; a move to the
 /// other app and a trip to the system's file picker are not leaving.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn right_away_locks_the_app_that_was_left() {

@@ -6,9 +6,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Ack, Secret};
 
-/// The choices for [`AppLock::minutes`] besides only after a restart.
-pub const LOCK_MINUTES: &[u32] = &[0, 5, 10, 20, 30, 60];
-pub const DEFAULT_LOCK_MINUTES: u32 = 5;
+/// The choices for [`AppLock::minutes`] besides only after a restart. Phones
+/// are offered all but 30, and computers 5 and up.
+pub const LOCK_MINUTES: &[u32] = &[0, 1, 5, 15, 30, 60];
+pub const DEFAULT_LOCK_MINUTES: u32 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    5
+} else {
+    15
+};
 
 crate::commands! {
     GetAppLock = "api_app_lock" {} -> AppLock;

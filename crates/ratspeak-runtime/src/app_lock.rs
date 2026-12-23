@@ -119,7 +119,7 @@ impl Inner {
         }
     }
 
-    /// Whether `back` returning locks it: "Right away" allows a move to the
+    /// Whether `back` returning locks it: "Immediately" allows a move to the
     /// other app, not leaving one and coming back to it.
     fn returns_locked(&self, back: Shown) -> bool {
         self.passcode
@@ -181,7 +181,8 @@ fn stored_minutes(setting: Option<&str>) -> Option<u32> {
     }
 }
 
-/// What an identity's Auto-Lock becomes: the longest choice no longer than it.
+/// What an identity's Auto-Lock becomes: the longest choice this device offers
+/// that is no longer than it, or a computer's shortest.
 fn folded_minutes(auto_lock_secs: u64) -> Option<u32> {
     let minutes = auto_lock_secs / 60;
     if auto_lock_secs == 0 {
@@ -190,10 +191,15 @@ fn folded_minutes(auto_lock_secs: u64) -> Option<u32> {
     LOCK_MINUTES
         .iter()
         .copied()
-        // A computer's window stays open while other apps are used.
-        .filter(|choice| *choice > 0 || !COUNTS_IDLE)
+        .filter(|choice| {
+            if COUNTS_IDLE {
+                *choice >= 5
+            } else {
+                *choice != 30
+            }
+        })
         .rfind(|choice| u64::from(*choice) <= minutes)
-        .or(Some(DEFAULT_LOCK_MINUTES))
+        .or(Some(5))
 }
 
 impl AppState {
@@ -599,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn right_away_locks_the_app_that_comes_back_and_not_the_other_one() {
+    fn immediately_locks_the_app_that_comes_back_and_not_the_other_one() {
         let messenger = Shown {
             messenger: true,
             ..Shown::default()
@@ -651,10 +657,10 @@ mod tests {
     fn an_auto_lock_choice_folds_to_the_nearest_shorter_one() {
         for (secs, minutes) in [
             (0, None),
-            (60, Some(if COUNTS_IDLE { 5 } else { 0 })),
+            (60, Some(if COUNTS_IDLE { 5 } else { 1 })),
             (300, Some(5)),
-            (900, Some(10)),
-            (1800, Some(30)),
+            (900, Some(15)),
+            (1800, Some(if COUNTS_IDLE { 30 } else { 15 })),
             (7200, Some(60)),
         ] {
             assert_eq!(folded_minutes(secs), minutes, "{secs}");
@@ -663,8 +669,8 @@ mod tests {
 
     #[test]
     fn an_unknown_stored_choice_is_the_default() {
-        assert_eq!(stored_minutes(None), Some(5));
-        assert_eq!(stored_minutes(Some("7")), Some(5));
+        assert_eq!(stored_minutes(None), Some(DEFAULT_LOCK_MINUTES));
+        assert_eq!(stored_minutes(Some("7")), Some(DEFAULT_LOCK_MINUTES));
         assert_eq!(stored_minutes(Some("0")), Some(0));
         assert_eq!(stored_minutes(Some("restart")), None);
     }
