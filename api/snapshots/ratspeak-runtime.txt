@@ -952,6 +952,14 @@ pub async fn ratspeak_runtime::announce_handlers::spawn_lxmf_propagation_handler
 pub async fn ratspeak_runtime::announce_handlers::spawn_lxst_telephony_handler(alloc::sync::Arc<ratspeak_runtime::state::AppState>, &rns_runtime::reticulum::ReticulumHandle, rns_runtime::lifecycle::ShutdownSignal)
 pub mod ratspeak_runtime::announce_pacing
 pub fn ratspeak_runtime::announce_pacing::pacing_connections(&[rns_transport::messages::InterfaceStatRpcEntry]) -> alloc::vec::Vec<alloc::string::String>
+pub mod ratspeak_runtime::app_lock
+pub struct ratspeak_runtime::app_lock::AppLock
+pub struct ratspeak_runtime::app_lock::Shown
+pub ratspeak_runtime::app_lock::Shown::messenger: bool
+pub ratspeak_runtime::app_lock::Shown::network: bool
+pub ratspeak_runtime::app_lock::Shown::other: bool
+impl ratspeak_runtime::app_lock::Shown
+pub fn ratspeak_runtime::app_lock::Shown::any(self) -> bool
 pub mod ratspeak_runtime::audio_device
 pub struct ratspeak_runtime::audio_device::AudioDevices(_)
 impl ratspeak_runtime::audio_device::AudioDevices
@@ -1361,6 +1369,7 @@ pub ratspeak_runtime::image_attachment::PreparedImageAttachment::preview_mime: &
 pub ratspeak_runtime::image_attachment::PreparedImageAttachment::profile: ratspeak_api::messaging::ImageSizeProfile
 pub ratspeak_runtime::image_attachment::PreparedImageAttachment::size: usize
 pub ratspeak_runtime::image_attachment::PreparedImageAttachment::width: u32
+pub const ratspeak_runtime::image_attachment::IMAGE_ACTUAL_MAX_PIXELS: u64
 pub const ratspeak_runtime::image_attachment::IMAGE_MAX_EDGE: u32
 pub const ratspeak_runtime::image_attachment::IMAGE_MAX_PIXELS: u64
 pub const ratspeak_runtime::image_attachment::IMAGE_PREVIEW_MAX_EDGE: u32
@@ -1443,6 +1452,7 @@ pub fn ratspeak_runtime::limits::ActivityLimits::default() -> Self
 pub struct ratspeak_runtime::limits::RuntimeLimits
 pub ratspeak_runtime::limits::RuntimeLimits::activity: ratspeak_runtime::limits::ActivityLimits
 pub ratspeak_runtime::limits::RuntimeLimits::hashlist_maxsize: core::option::Option<usize>
+pub ratspeak_runtime::limits::RuntimeLimits::known_destinations_max: core::option::Option<usize>
 pub ratspeak_runtime::limits::RuntimeLimits::profile: ratspeak_runtime::profile::Profile
 pub ratspeak_runtime::limits::RuntimeLimits::transfer_limit_bytes: core::option::Option<usize>
 pub mod ratspeak_runtime::lxmf
@@ -1723,7 +1733,6 @@ pub fn ratspeak_runtime::lxmf::LxmfManager::tick_with_auto_propagation_download_
 pub fn ratspeak_runtime::lxmf::LxmfManager::update_download_epochs(&mut self, [u8; 16], lxmf_core::admission::AdmissionEpochs) -> bool
 pub fn ratspeak_runtime::lxmf::LxmfManager::update_lxmf_announce_app_data(&mut self, [u8; 16], [u8; 10], core::option::Option<&[u8]>) -> bool
 pub fn ratspeak_runtime::lxmf::LxmfManager::update_remote_identity(&mut self, &str, &[u8; 64]) -> bool
-pub fn ratspeak_runtime::lxmf::LxmfManager::update_route_hop(&mut self, [u8; 16], u8)
 pub fn ratspeak_runtime::lxmf::LxmfManager::verify_inbound_signature(&self, &mut lxmf_core::message::LxMessage) -> core::option::Option<bool>
 pub fn ratspeak_runtime::lxmf::LxmfManager::voice_message_format(&self, &ratspeak_db::db::DbPool, &str) -> u8
 impl ratspeak_runtime::lxmf::LxmfManager
@@ -2179,6 +2188,7 @@ pub ratspeak_runtime::rns_config::RnodeInterfaceArgs::airtime_limit_short: core:
 pub ratspeak_runtime::rns_config::RnodeInterfaceArgs::bandwidth: u64
 pub ratspeak_runtime::rns_config::RnodeInterfaceArgs::coding_rate: u8
 pub ratspeak_runtime::rns_config::RnodeInterfaceArgs::frequency: u64
+pub ratspeak_runtime::rns_config::RnodeInterfaceArgs::ifac: core::option::Option<ratspeak_runtime::rns_config::InterfaceIfacArgs<'a>>
 pub ratspeak_runtime::rns_config::RnodeInterfaceArgs::mode: core::option::Option<&'a str>
 pub ratspeak_runtime::rns_config::RnodeInterfaceArgs::name: &'a str
 pub ratspeak_runtime::rns_config::RnodeInterfaceArgs::port: &'a str
@@ -2251,6 +2261,7 @@ pub fn ratspeak_runtime::rns_config::snapshot_interface_block(&std::path::Path, 
 pub fn ratspeak_runtime::rns_config::strip_legacy_default_auto_interface(&str) -> alloc::string::String
 pub fn ratspeak_runtime::rns_config::sync_static_transport_identity(&std::path::Path, bool) -> core::io::error::Result<bool>
 pub fn ratspeak_runtime::rns_config::transport_mode_enabled(&std::path::Path) -> bool
+pub fn ratspeak_runtime::rns_config::update_auto_interface(&std::path::Path, &str, &str, &ratspeak_api::interfaces::AutoInterfaceOptions) -> bool
 pub fn ratspeak_runtime::rns_config::update_backbone_client(&std::path::Path, &str, ratspeak_runtime::rns_config::BackboneClientArgs<'_>) -> bool
 pub fn ratspeak_runtime::rns_config::update_backbone_server(&std::path::Path, &str, &str, u16, &str, bool, core::option::Option<&str>) -> bool
 pub fn ratspeak_runtime::rns_config::update_backbone_server_with_ifac(&std::path::Path, &str, &str, u16, &str, bool, core::option::Option<&str>, ratspeak_runtime::rns_config::InterfaceIfacArgs<'_>, ratspeak_runtime::rns_config::HostDiscoveryArgs<'_>) -> bool
@@ -2573,12 +2584,14 @@ impl ratspeak_runtime::state::AppState
 pub fn ratspeak_runtime::state::AppState::abort_staged_image_preparation(&self, &str, u64)
 pub fn ratspeak_runtime::state::AppState::activity_request_fence(&self) -> ratspeak_runtime::state::ActivityRequestFence
 pub fn ratspeak_runtime::state::AppState::admit_inbound_attachment_resource(&alloc::sync::Arc<Self>, [u8; 16], [u8; 32], [u8; 32], usize) -> core::result::Result<(), ratspeak_runtime::state::AttachmentTransferAdmissionError>
+pub fn ratspeak_runtime::state::AppState::alert_preview(&self) -> ratspeak_api::settings::NotificationPreview
 pub fn ratspeak_runtime::state::AppState::android_ble_rnode_auto_resume_enabled(&self) -> bool
 pub fn ratspeak_runtime::state::AppState::announce_ratspeak_usage_enabled(&self) -> bool
 pub fn ratspeak_runtime::state::AppState::announce_semantic_revision(&self) -> ratspeak_runtime::announce::AnnounceSemanticRevision
 pub fn ratspeak_runtime::state::AppState::append_attachment_staging(&self, &str, usize, &[u8]) -> core::io::error::Result<usize>
 pub fn ratspeak_runtime::state::AppState::arm_auto_lock(&self, &str, ratspeak_api::identity::LockKind, core::time::Duration, bool) -> u64
 pub fn ratspeak_runtime::state::AppState::armed_auto_lock(&self, u64) -> core::option::Option<ratspeak_runtime::state::AutoLock>
+pub fn ratspeak_runtime::state::AppState::attachment_client_left(&self, u64)
 pub fn ratspeak_runtime::state::AppState::attachment_staging_is_current(&self, &ratspeak_runtime::state::StagedAttachment) -> bool
 pub fn ratspeak_runtime::state::AppState::begin_attachment_staging(&alloc::sync::Arc<Self>, alloc::string::String, alloc::string::String, usize, bool) -> core::result::Result<alloc::string::String, ratspeak_runtime::state::AttachmentTransferAdmissionError>
 pub fn ratspeak_runtime::state::AppState::begin_ble_rnode_activity_cancellation(&self) -> core::option::Option<BleRnodeActivityCancellation>
@@ -2737,6 +2750,30 @@ pub fn ratspeak_runtime::state::AppState::wake_waiting(&self, ratspeak_runtime::
 pub fn ratspeak_runtime::state::AppState::warn_announce_too_large(&self)
 pub fn ratspeak_runtime::state::AppState::with_limits(ratspeak_common::config::DashboardConfig, ratspeak_db::db::DbPool, alloc::sync::Arc<dyn ratspeak_common::emitter::Emitter>, ratspeak_runtime::limits::RuntimeLimits) -> Self
 impl ratspeak_runtime::state::AppState
+pub fn ratspeak_runtime::state::AppState::add_app_lock_key(&self, alloc::string::String) -> bool
+pub fn ratspeak_runtime::state::AppState::app_has_passcode(&self) -> bool
+pub fn ratspeak_runtime::state::AppState::app_in_use(&self)
+pub fn ratspeak_runtime::state::AppState::app_lock_biometrics(&self) -> bool
+pub fn ratspeak_runtime::state::AppState::app_lock_challenge(&self) -> [u8; 32]
+pub fn ratspeak_runtime::state::AppState::app_lock_due(&self) -> bool
+pub fn ratspeak_runtime::state::AppState::app_lock_minutes(&self) -> core::option::Option<u32>
+pub fn ratspeak_runtime::state::AppState::app_lock_takes_a_key(&self) -> bool
+pub fn ratspeak_runtime::state::AppState::app_locked(&self) -> bool
+pub fn ratspeak_runtime::state::AppState::app_opened(&self, bool)
+pub fn ratspeak_runtime::state::AppState::app_passcode_ended(&self) -> bool
+pub fn ratspeak_runtime::state::AppState::app_picking(&self)
+pub fn ratspeak_runtime::state::AppState::app_returns(&self, ratspeak_runtime::app_lock::Shown)
+pub fn ratspeak_runtime::state::AppState::app_windows_shown(&self, ratspeak_runtime::app_lock::Shown)
+pub fn ratspeak_runtime::state::AppState::fold_auto_lock(&self)
+pub fn ratspeak_runtime::state::AppState::keep_app_lock_seen(&self)
+pub fn ratspeak_runtime::state::AppState::load_app_lock(&self)
+pub fn ratspeak_runtime::state::AppState::lock_app(&self)
+pub fn ratspeak_runtime::state::AppState::open_app_lock_with(&self, &str, impl core::ops::function::FnOnce(&[u8; 32]) -> bool) -> bool
+pub fn ratspeak_runtime::state::AppState::set_app_lock_biometrics(&self, bool)
+pub fn ratspeak_runtime::state::AppState::set_app_lock_minutes(&self, core::option::Option<u32>) -> core::result::Result<(), alloc::string::String>
+pub fn ratspeak_runtime::state::AppState::set_app_passcode_ended(&self, bool)
+pub fn ratspeak_runtime::state::AppState::watch_app_lock(&alloc::sync::Arc<Self>)
+impl ratspeak_runtime::state::AppState
 pub fn ratspeak_runtime::state::AppState::announce_stamp_status(&self) -> ratspeak_api::network::AnnounceStampStatus
 impl ratspeak_bridge_runtime::BridgeHost for ratspeak_runtime::state::AppState
 pub fn ratspeak_runtime::state::AppState::bridge(&self) -> &ratspeak_bridge_runtime::Bridge
@@ -2833,7 +2870,7 @@ pub const ratspeak_runtime::transport_observation::PATH_TABLE_OBSERVATION_TIMEOU
 pub fn ratspeak_runtime::transport_observation::announce_hops(&rns_transport::messages::AnnounceRpcEntry) -> core::option::Option<u8>
 pub fn ratspeak_runtime::transport_observation::announce_name_hash(&rns_transport::messages::AnnounceRpcEntry, &[&str]) -> core::option::Option<[u8; 10]>
 pub async fn ratspeak_runtime::transport_observation::authoritative_path_table(&rns_runtime::reticulum::ReticulumHandle) -> core::option::Option<alloc::vec::Vec<rns_transport::messages::PathTableRpcEntry>>
-pub async fn ratspeak_runtime::transport_observation::local_path_table(&tokio::sync::mpsc::bounded::Sender<rns_transport::messages::TransportMessage>) -> core::option::Option<alloc::vec::Vec<rns_transport::messages::PathTableRpcEntry>>
+pub async fn ratspeak_runtime::transport_observation::local_path_entry(&tokio::sync::mpsc::bounded::Sender<rns_transport::messages::TransportMessage>, [u8; 16]) -> core::option::Option<rns_transport::messages::PathTableRpcEntry>
 pub async fn ratspeak_runtime::transport_observation::packet_signal(&tokio::sync::mpsc::bounded::Sender<rns_transport::messages::TransportMessage>, [u8; 32]) -> core::option::Option<(f64, core::option::Option<f64>)>
 pub async fn ratspeak_runtime::transport_observation::path_hops(&tokio::sync::mpsc::bounded::Sender<rns_transport::messages::TransportMessage>, [u8; 16]) -> core::option::Option<u8>
 pub async fn ratspeak_runtime::transport_observation::path_interface_id(&tokio::sync::mpsc::bounded::Sender<rns_transport::messages::TransportMessage>, [u8; 16]) -> core::option::Option<rns_transport::messages::InterfaceId>

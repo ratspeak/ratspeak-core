@@ -24,8 +24,8 @@
       "tier": "provisional",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-api.txt",
-      "itemCount": 6222,
-      "sha256": "40659d251cae8bb8e89e5f135a28d4178b653e4e555cfc67bded8b8368d93177"
+      "itemCount": 6380,
+      "sha256": "0068be9b94ee0f2a57b20ccdcc863ea4a511913131104c4a747323ae66605173"
     },
     {
       "name": "ratspeak-bridge",
@@ -51,8 +51,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-common.txt",
-      "itemCount": 288,
-      "sha256": "c07407b15783710df35daf5bf16f2f81fada471d7e69837672e560635b6702ac"
+      "itemCount": 291,
+      "sha256": "ce353c33298d3a1110fc518b92abc7e88b6e361a642d8d0882d8bd009ec88c2e"
     },
     {
       "name": "ratspeak-db",
@@ -60,8 +60,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-db.txt",
-      "itemCount": 1206,
-      "sha256": "81b0e7211d91889986c57f6b3094e34cba25ba311c38701b30a531c44800746e"
+      "itemCount": 1217,
+      "sha256": "e7625bc41da017a2a9f3b9d928f5101f9b208215ac0cb69d04f0cc37ff73c2fd"
     },
     {
       "name": "ratspeak-runtime",
@@ -69,8 +69,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-runtime.txt",
-      "itemCount": 3020,
-      "sha256": "cf41de2574c45be61d03e778ebbbf146014fbb0fa0794c24517d3774ae2f4e13"
+      "itemCount": 3057,
+      "sha256": "274a077ef7e4c82ba6ef6514d7911c5c95f8325806d53ae33949fbab58fcbf7a"
     },
     {
       "name": "ratspeak-diagnostics",
@@ -87,8 +87,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-host.txt",
-      "itemCount": 886,
-      "sha256": "39fe34a78603a2c134072c324b436ff0e3b7492b354ce3f83603979550501ad3"
+      "itemCount": 911,
+      "sha256": "7c0ae7c8e69f026b439f33594ee1632a012a80f3019489683fde1819b0878f3d"
     },
     {
       "name": "ratspeak-ipc",
@@ -96,8 +96,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-ipc.txt",
-      "itemCount": 269,
-      "sha256": "bb61e8846c55f29690aa3f2c878173726a359f3069f2211351d4f3650a59d3ac"
+      "itemCount": 272,
+      "sha256": "f10ca2f7f58dcf88e447856f39cd264b0a95d08f8c8304d4f9bf194dbc845916"
     },
     {
       "name": "ratspeak-ipc-client",
@@ -105,8 +105,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-ipc-client.txt",
-      "itemCount": 121,
-      "sha256": "46de543357e0f627e7eeff9550b0deac754094e8254570318386243a58844b3d"
+      "itemCount": 127,
+      "sha256": "e6496fb5aca66f6b9fdb1107e7319690f30a501c4b09d47669f06582b5f9dd73"
     },
     {
       "name": "ratspeak-shell",
@@ -114,8 +114,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-shell.txt",
-      "itemCount": 288,
-      "sha256": "388917ea2a68019fb69599f2e5c65556ef281202df83f825ba2e6d589e626941"
+      "itemCount": 299,
+      "sha256": "81771b1bd744254471d6b507ed1a7ab8801bacefeabbe8c5267b9abe5c44cc99"
     },
     {
       "name": "ratspeak-core",
@@ -132,8 +132,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-vault.txt",
-      "itemCount": 280,
-      "sha256": "6875c9babc2264d10eafc62a34f05a227385c6260776483a549ea307ce0f973a"
+      "itemCount": 379,
+      "sha256": "c9d6ad0c11b7a35c0f4cbef37befc8666a00770b1bac2febb62882b4a895c270"
     },
     {
       "name": "rsnode-update",

@@ -144,6 +144,7 @@ pub ratspeak_db::adoption::AdoptionRecord::copy: core::option::Option<alloc::str
 pub ratspeak_db::adoption::AdoptionRecord::from_lineage: alloc::string::String
 pub ratspeak_db::adoption::AdoptionRecord::from_schema: i64
 pub ratspeak_db::adoption::AdoptionRecord::keep_until: u64
+pub ratspeak_db::adoption::AdoptionRecord::rebuilt: core::option::Option<ratspeak_db::salvage::Rebuilt>
 pub const ratspeak_db::adoption::COPY_DIR: &str
 pub const ratspeak_db::adoption::CURRENT_SCHEMA: i64
 pub const ratspeak_db::adoption::FIRST_2X_SCHEMA: i64
@@ -158,6 +159,7 @@ pub fn ratspeak_db::adoption::settle(&std::path::Path) -> core::io::error::Resul
 pub fn ratspeak_db::adoption::space_needed(&std::path::Path) -> core::io::error::Result<u64>
 pub fn ratspeak_db::adoption::stored_schema(&std::path::Path) -> core::result::Result<core::option::Option<i64>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub mod ratspeak_db::cipher
+pub use ratspeak_db::cipher::is_encrypted
 pub enum ratspeak_db::cipher::EncryptError
 pub ratspeak_db::cipher::EncryptError::Io(core::io::error::Error)
 pub ratspeak_db::cipher::EncryptError::Mismatch(&'static str)
@@ -177,7 +179,6 @@ impl zeroize::Zeroize for ratspeak_db::cipher::DbKey
 pub fn ratspeak_db::cipher::DbKey::zeroize(&mut self)
 pub fn ratspeak_db::cipher::attach(&rusqlite::Connection, &std::path::Path, &str) -> rusqlite::Result<()>
 pub fn ratspeak_db::cipher::encrypt(&std::path::Path, &ratspeak_db::cipher::DbKey) -> core::result::Result<bool, ratspeak_db::cipher::EncryptError>
-pub fn ratspeak_db::cipher::is_encrypted(&std::path::Path) -> core::io::error::Result<core::option::Option<bool>>
 pub fn ratspeak_db::cipher::key_error<'a>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_db::cipher::open(impl core::convert::AsRef<std::path::Path>) -> rusqlite::Result<rusqlite::Connection>
 pub fn ratspeak_db::cipher::open_with_flags(impl core::convert::AsRef<std::path::Path>, rusqlite::OpenFlags) -> rusqlite::Result<rusqlite::Connection>
@@ -550,6 +551,7 @@ pub fn ratspeak_db::db::has_stored_announce(&ratspeak_db::DbPool, &str, &str) ->
 pub fn ratspeak_db::db::has_unassigned_connection_history(&ratspeak_db::DbPool) -> bool
 pub fn ratspeak_db::db::has_waiting(&ratspeak_db::DbPool, &str) -> bool
 pub fn ratspeak_db::db::hide_conversation(&ratspeak_db::DbPool, &str, &str)
+pub fn ratspeak_db::db::identity_backup_key(&str) -> alloc::string::String
 pub fn ratspeak_db::db::identity_generation() -> u64
 pub fn ratspeak_db::db::identity_hash_for_dest(&ratspeak_db::DbPool, &str, &str) -> core::option::Option<alloc::string::String>
 pub fn ratspeak_db::db::identity_hash_heard(&ratspeak_db::DbPool, &str, &str) -> bool
@@ -694,6 +696,14 @@ pub fn ratspeak_db::db::validate_channel_participant_observation(&str, &ratspeak
 pub fn ratspeak_db::db::voice_message_format(&ratspeak_db::DbPool, &str, &str) -> core::result::Result<u8, alloc::string::String>
 pub fn ratspeak_db::db::waiting_queues(&ratspeak_db::DbPool, &str) -> core::result::Result<alloc::vec::Vec<ratspeak_db::WaitingQueue>, alloc::string::String>
 pub type ratspeak_db::db::DbPool = r2d2::Pool<r2d2_sqlite::SqliteConnectionManager>
+pub mod ratspeak_db::salvage
+pub struct ratspeak_db::salvage::Rebuilt
+pub ratspeak_db::salvage::Rebuilt::lost_contacts: core::option::Option<u64>
+pub ratspeak_db::salvage::Rebuilt::lost_messages: core::option::Option<u64>
+pub fn ratspeak_db::salvage::is_damage(&rusqlite::error::Error) -> bool
+pub fn ratspeak_db::salvage::rebuild(&rusqlite::Connection, &std::path::Path) -> rusqlite::Result<ratspeak_db::salvage::Rebuilt>
+pub fn ratspeak_db::salvage::rebuild_in_place(&std::path::Path) -> rusqlite::Result<rusqlite::Connection>
+pub fn ratspeak_db::salvage::take_note(&std::path::Path) -> core::option::Option<ratspeak_db::salvage::Rebuilt>
 pub mod ratspeak_db::static_nodes
 pub struct ratspeak_db::static_nodes::StaticPropNode
 pub ratspeak_db::static_nodes::StaticPropNode::display_name: alloc::string::String
@@ -1058,6 +1068,7 @@ pub fn ratspeak_db::has_stored_announce(&ratspeak_db::DbPool, &str, &str) -> boo
 pub fn ratspeak_db::has_unassigned_connection_history(&ratspeak_db::DbPool) -> bool
 pub fn ratspeak_db::has_waiting(&ratspeak_db::DbPool, &str) -> bool
 pub fn ratspeak_db::hide_conversation(&ratspeak_db::DbPool, &str, &str)
+pub fn ratspeak_db::identity_backup_key(&str) -> alloc::string::String
 pub fn ratspeak_db::identity_generation() -> u64
 pub fn ratspeak_db::identity_hash_for_dest(&ratspeak_db::DbPool, &str, &str) -> core::option::Option<alloc::string::String>
 pub fn ratspeak_db::identity_hash_heard(&ratspeak_db::DbPool, &str, &str) -> bool

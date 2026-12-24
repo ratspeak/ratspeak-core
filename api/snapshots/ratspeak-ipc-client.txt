@@ -3,6 +3,7 @@ pub use ratspeak_ipc_client::ALERTS_ONLY
 pub use ratspeak_ipc_client::API_VERSION
 pub use ratspeak_ipc_client::ApiRange
 pub use ratspeak_ipc_client::ApiVersion
+pub use ratspeak_ipc_client::CORE_IDENTIFIER
 pub use ratspeak_ipc_client::ClientKind
 pub use ratspeak_ipc_client::Cursor
 pub use ratspeak_ipc_client::DATA_IDENTIFIER
@@ -14,6 +15,7 @@ pub use ratspeak_ipc_client::IdentityState
 pub use ratspeak_ipc_client::OWNER_LOCK_FILE
 pub use ratspeak_ipc_client::ProtocolVersion
 pub use ratspeak_ipc_client::ResyncReason
+pub use ratspeak_ipc_client::STRETCHES
 pub use ratspeak_ipc_client::Update
 pub use ratspeak_ipc_client::api
 pub use ratspeak_ipc_client::codes
@@ -21,6 +23,7 @@ pub use ratspeak_ipc_client::core_app_dir
 pub use ratspeak_ipc_client::default_data_root
 pub use ratspeak_ipc_client::host_running
 pub use ratspeak_ipc_client::owner
+pub use ratspeak_ipc_client::scrub
 pub use ratspeak_ipc_client::set_handoff_connector
 pub enum ratspeak_ipc_client::CallReply
 pub ratspeak_ipc_client::CallReply::Binary(alloc::vec::Vec<u8>)
@@ -76,6 +79,7 @@ pub async fn ratspeak_ipc_client::HostClient::connect_with(&ratspeak_ipc::endpoi
 pub async fn ratspeak_ipc_client::HostClient::invoke<C: ratspeak_api::Command>(&self, &C) -> core::result::Result<<C as ratspeak_api::Command>::Reply, ratspeak_ipc::message::ErrorBody>
 pub async fn ratspeak_ipc_client::HostClient::invoke_bytes<C: ratspeak_api::BinaryCommand>(&self, &C) -> core::result::Result<alloc::vec::Vec<u8>, ratspeak_ipc::message::ErrorBody>
 pub fn ratspeak_ipc_client::HostClient::is_closed(&self) -> bool
+pub async fn ratspeak_ipc_client::HostClient::leave_to_pick(&self) -> core::result::Result<(), ratspeak_ipc_client::ClientError>
 pub fn ratspeak_ipc_client::HostClient::send_stream(&self, u32, alloc::vec::Vec<u8>) -> bool
 pub async fn ratspeak_ipc_client::HostClient::set_visibility(&self, bool) -> core::result::Result<(), ratspeak_ipc_client::ClientError>
 pub async fn ratspeak_ipc_client::HostClient::shutdown_host(&self, &str) -> core::result::Result<(), ratspeak_ipc_client::ClientError>
@@ -98,10 +102,12 @@ pub fn ratspeak_ipc_client::HostLink::resume(&self)
 pub fn ratspeak_ipc_client::HostLink::send_stream(&self, u32, alloc::vec::Vec<u8>) -> bool
 pub fn ratspeak_ipc_client::HostLink::set_audio_device(&self, bool)
 pub fn ratspeak_ipc_client::HostLink::set_pause_grace(&self, core::time::Duration)
+pub fn ratspeak_ipc_client::HostLink::set_picking(&self, bool)
 pub fn ratspeak_ipc_client::HostLink::set_visibility(&self, bool)
 pub async fn ratspeak_ipc_client::HostLink::shutdown_host(&self, &str) -> core::result::Result<(), ratspeak_ipc::message::ErrorBody>
 pub fn ratspeak_ipc_client::HostLink::start(ratspeak_ipc::endpoint::Endpoint, ratspeak_ipc::message::ClientKind, impl core::convert::Into<alloc::string::String>) -> (Self, tokio::sync::mpsc::bounded::Receiver<ratspeak_ipc_client::LinkEvent>)
 pub fn ratspeak_ipc_client::HostLink::start_declaring(ratspeak_ipc::endpoint::Endpoint, ratspeak_ipc::message::ClientKind, impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> (Self, tokio::sync::mpsc::bounded::Receiver<ratspeak_ipc_client::LinkEvent>)
+pub fn ratspeak_ipc_client::HostLink::start_with(ratspeak_ipc::endpoint::Endpoint, ratspeak_ipc::message::ClientKind, impl core::convert::Into<alloc::string::String>, core::option::Option<ratspeak_ipc_client::TokenProvider>, alloc::vec::Vec<alloc::string::String>) -> (Self, tokio::sync::mpsc::bounded::Receiver<ratspeak_ipc_client::LinkEvent>)
 pub fn ratspeak_ipc_client::HostLink::start_with_token(ratspeak_ipc::endpoint::Endpoint, ratspeak_ipc::message::ClientKind, impl core::convert::Into<alloc::string::String>, ratspeak_ipc_client::TokenProvider) -> (Self, tokio::sync::mpsc::bounded::Receiver<ratspeak_ipc_client::LinkEvent>)
 pub fn ratspeak_ipc_client::HostLink::state(&self) -> ratspeak_ipc_client::HostState
 pub fn ratspeak_ipc_client::HostLink::subscribe_state(&self) -> tokio::sync::watch::Receiver<ratspeak_ipc_client::HostState>

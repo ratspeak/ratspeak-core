@@ -230,7 +230,9 @@ pub mod ratspeak_common::session
 pub struct ratspeak_common::session::Session
 pub ratspeak_common::session::Session::igen: u64
 pub ratspeak_common::session::Session::rgen: u64
+pub fn ratspeak_common::session::client() -> core::option::Option<u64>
 pub fn ratspeak_common::session::current() -> core::option::Option<ratspeak_common::session::Session>
+pub fn ratspeak_common::session::for_client<F: core::future::future::Future>(u64, F) -> impl core::future::future::Future<Output = <F as core::future::future::Future>::Output>
 pub fn ratspeak_common::session::scope<F: core::future::future::Future>(ratspeak_common::session::Session, F) -> impl core::future::future::Future<Output = <F as core::future::future::Future>::Output>
 pub fn ratspeak_common::session::spawn<F>(F) -> tokio::runtime::task::join::JoinHandle<<F as core::future::future::Future>::Output> where F: core::future::future::Future + core::marker::Send + 'static, <F as core::future::future::Future>::Output: core::marker::Send + 'static
 pub mod ratspeak_common::types
@@ -271,6 +273,7 @@ pub ratspeak_common::EmitError::Unavailable
 pub struct ratspeak_common::NoopEmitter
 impl ratspeak_common::emitter::Emitter for ratspeak_common::emitter::NoopEmitter
 pub fn ratspeak_common::emitter::NoopEmitter::try_emit(&self, &str, serde_json::value::Value) -> core::result::Result<(), ratspeak_common::emitter::EmitError>
+pub const ratspeak_common::APP_LOCK_PROOF: &[u8]
 pub const ratspeak_common::LXMF_DELIVERY_APP_NAME: &str
 pub const ratspeak_common::LXMF_PROPAGATION_APP_NAME: &str
 pub trait ratspeak_common::EmitEvent

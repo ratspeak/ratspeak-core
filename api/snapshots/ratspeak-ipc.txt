@@ -134,6 +134,7 @@ pub ratspeak_ipc::ClientMessage::Hello::client: ratspeak_ipc::ClientKind
 pub ratspeak_ipc::ClientMessage::Hello::protocol: ratspeak_ipc::ProtocolVersion
 pub ratspeak_ipc::ClientMessage::Hello::token: core::option::Option<ratspeak_api::Secret>
 pub ratspeak_ipc::ClientMessage::SetVisibility
+pub ratspeak_ipc::ClientMessage::SetVisibility::picking: bool
 pub ratspeak_ipc::ClientMessage::SetVisibility::visible: bool
 pub ratspeak_ipc::ClientMessage::Shutdown
 pub ratspeak_ipc::ClientMessage::Shutdown::reason: alloc::string::String
@@ -215,6 +216,7 @@ pub fn ratspeak_ipc::endpoint::EndpointTooLong::fmt(&self, &mut core::fmt::Forma
 pub struct ratspeak_ipc::ErrorBody
 pub ratspeak_ipc::ErrorBody::code: alloc::string::String
 pub ratspeak_ipc::ErrorBody::message: alloc::string::String
+pub ratspeak_ipc::ErrorBody::stretch: core::option::Option<serde_json::value::Value>
 pub ratspeak_ipc::ErrorBody::tries_left: core::option::Option<u8>
 pub ratspeak_ipc::ErrorBody::update: core::option::Option<ratspeak_ipc::Update>
 impl ratspeak_ipc::ErrorBody
@@ -261,6 +263,7 @@ pub const ratspeak_ipc::DATA_IDENTIFIER: &str
 pub const ratspeak_ipc::MAX_FRAME_LEN: usize
 pub const ratspeak_ipc::OWNER_LOCK_FILE: &str
 pub const ratspeak_ipc::PROTOCOL: ratspeak_ipc::ProtocolVersion
+pub const ratspeak_ipc::STRETCHES: &str
 pub fn ratspeak_ipc::check_api(core::option::Option<ratspeak_api::ApiVersion>, &str, core::option::Option<ratspeak_api::ApiRange>) -> core::result::Result<(), ratspeak_ipc::ErrorBody>
 pub fn ratspeak_ipc::core_app_dir() -> core::option::Option<std::path::PathBuf>
 pub fn ratspeak_ipc::default_data_root() -> core::io::error::Result<std::path::PathBuf>

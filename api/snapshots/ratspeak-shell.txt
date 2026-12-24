@@ -11,7 +11,7 @@ pub use ratspeak_shell::version
 pub mod ratspeak_shell::agreement
 pub const ratspeak_shell::agreement::PREFERENCE: &str
 pub fn ratspeak_shell::agreement::accept_agreement(tauri::app::AppHandle, serde_json::value::Value) -> core::result::Result<serde_json::value::Value, ratspeak_shell::ShellError>
-pub fn ratspeak_shell::agreement::agreement_state(tauri::app::AppHandle) -> serde_json::value::Value
+pub async fn ratspeak_shell::agreement::agreement_state(tauri::app::AppHandle) -> serde_json::value::Value
 pub fn ratspeak_shell::agreement::core_accepted() -> bool
 pub fn ratspeak_shell::agreement::forget_agreement(tauri::app::AppHandle) -> core::result::Result<(), ratspeak_shell::ShellError>
 pub fn ratspeak_shell::agreement::record(&serde_json::value::Value, u64) -> core::result::Result<serde_json::value::Value, ratspeak_shell::ShellError>
@@ -57,6 +57,12 @@ pub fn ratspeak_shell::autostart::to_tray<S: core::convert::AsRef<str>>(impl cor
 pub mod ratspeak_shell::badge
 pub fn ratspeak_shell::badge::label(u64) -> core::option::Option<alloc::string::String>
 pub fn ratspeak_shell::badge::set_unread(&tauri::app::AppHandle, u64)
+pub mod ratspeak_shell::biometry
+pub async fn ratspeak_shell::biometry::biometry(tauri::app::AppHandle) -> core::result::Result<serde_json::value::Value, ratspeak_shell::ShellError>
+pub async fn ratspeak_shell::biometry::biometry_enroll(tauri::app::AppHandle) -> core::result::Result<serde_json::value::Value, ratspeak_shell::ShellError>
+pub async fn ratspeak_shell::biometry::biometry_forget(tauri::app::AppHandle) -> core::result::Result<(), ratspeak_shell::ShellError>
+pub async fn ratspeak_shell::biometry::biometry_sign(tauri::app::AppHandle, alloc::string::String) -> core::result::Result<serde_json::value::Value, ratspeak_shell::ShellError>
+pub fn ratspeak_shell::biometry::cover_in_switcher(tauri::app::AppHandle, bool)
 pub mod ratspeak_shell::commands
 pub fn ratspeak_shell::commands::app_info(tauri::app::AppHandle, tauri::state::State<'_, ratspeak_shell::Shell>) -> serde_json::value::Value
 pub async fn ratspeak_shell::commands::host_call(tauri::state::State<'_, ratspeak_shell::Shell>, alloc::string::String, core::option::Option<serde_json::value::Value>) -> core::result::Result<tauri::ipc::Response, ratspeak_shell::ShellError>
@@ -115,8 +121,10 @@ pub fn ratspeak_shell::ios_group::GroupPaths::new(impl core::convert::Into<std::
 pub fn ratspeak_shell::ios_group::GroupPaths::publish_not_added(&self, std::time::SystemTime) -> core::io::error::Result<bool>
 pub fn ratspeak_shell::ios_group::GroupPaths::published(&self) -> ratspeak_shell::ios_group::Published
 pub fn ratspeak_shell::ios_group::GroupPaths::published_build(&self) -> ratspeak_shell::ios_group::PublishedBuild
+pub fn ratspeak_shell::ios_group::GroupPaths::read_agreement(&self, bool) -> core::option::Option<serde_json::value::Value>
 pub fn ratspeak_shell::ios_group::GroupPaths::read_messenger_state(&self) -> core::option::Option<ratspeak_shell::ios_group::MessengerState>
 pub fn ratspeak_shell::ios_group::GroupPaths::socket(&self) -> std::path::PathBuf
+pub fn ratspeak_shell::ios_group::GroupPaths::write_agreement(&self, bool, &serde_json::value::Value) -> core::io::error::Result<()>
 pub fn ratspeak_shell::ios_group::GroupPaths::write_messenger_state(&self, &ratspeak_shell::ios_group::MessengerState) -> core::io::error::Result<()>
 pub struct ratspeak_shell::ios_group::Handover
 pub ratspeak_shell::ios_group::Handover::received: core::option::Option<ratspeak_shell::ios_group::Received>
@@ -199,6 +207,8 @@ pub fn ratspeak_shell::preferences::write_file(&std::path::Path, &str, serde_jso
 pub mod ratspeak_shell::recovery
 pub async fn ratspeak_shell::recovery::recover(&std::path::Path, &std::path::Path, ratspeak_api::Secret, core::option::Option<ratspeak_api::Secret>) -> core::result::Result<(), ratspeak_shell::ShellError>
 pub fn ratspeak_shell::recovery::refused(&str) -> ratspeak_shell::ShellError
+pub async fn ratspeak_shell::recovery::start_over(&std::path::Path, &std::path::Path) -> core::result::Result<(), ratspeak_shell::ShellError>
+pub async fn ratspeak_shell::recovery::unlock(&std::path::Path, &std::path::Path, ratspeak_api::Secret) -> core::result::Result<(), ratspeak_shell::ShellError>
 pub mod ratspeak_shell::tray
 pub const ratspeak_shell::tray::PREFERENCE: &str
 pub const ratspeak_shell::tray::SWITCHABLE: bool
@@ -240,6 +250,7 @@ pub ratspeak_shell::Blocked::NewerDatabase
 pub ratspeak_shell::Blocked::NotAdded
 pub ratspeak_shell::Blocked::NotInstalled
 pub ratspeak_shell::Blocked::NotSetUp
+pub ratspeak_shell::Blocked::PasscodeNeeded
 pub ratspeak_shell::Blocked::ProfileInUse
 pub ratspeak_shell::Blocked::Removed
 pub ratspeak_shell::Blocked::Restored

@@ -1,7 +1,23 @@
 pub mod ratspeak_vault
+pub mod ratspeak_vault::assist
+pub struct ratspeak_vault::assist::Answer
+pub struct ratspeak_vault::assist::Ask
+pub struct ratspeak_vault::assist::Assisted(_)
+impl ratspeak_vault::assist::Assisted
+pub fn ratspeak_vault::assist::Assisted::asks(&self) -> alloc::vec::Vec<ratspeak_vault::assist::Ask>
+impl core::ops::drop::Drop for ratspeak_vault::assist::Assisted
+pub fn ratspeak_vault::assist::Assisted::drop(&mut self)
+pub const ratspeak_vault::assist::ANSWERS: &str
+pub const ratspeak_vault::assist::MAX_CALLS: usize
+pub fn ratspeak_vault::assist::answer(&serde_json::value::Value, &[ratspeak_vault::assist::Ask]) -> core::result::Result<alloc::vec::Vec<ratspeak_vault::assist::Answer>, ratspeak_vault::VaultError>
+pub fn ratspeak_vault::assist::assisted(&mut serde_json::value::Value) -> core::option::Option<ratspeak_vault::assist::Assisted>
+pub fn ratspeak_vault::assist::carries_passcode(&serde_json::value::Value) -> bool
 pub mod ratspeak_vault::backup
 pub const ratspeak_vault::backup::IDENTITY_BACKUP_FORMAT: &str
 pub fn ratspeak_vault::backup::reseal_for_host(&str, &str) -> core::result::Result<core::option::Option<zeroize::Zeroizing<alloc::string::String>>, ratspeak_vault::VaultError>
+pub mod ratspeak_vault::boot
+pub fn ratspeak_vault::boot::id() -> core::option::Option<alloc::vec::Vec<u8>>
+pub fn ratspeak_vault::boot::uptime() -> core::time::Duration
 pub mod ratspeak_vault::identity_text
 pub struct ratspeak_vault::identity_text::EncryptedIdentityBackupV2
 pub ratspeak_vault::identity_text::EncryptedIdentityBackupV2::display_name: alloc::string::String
@@ -38,8 +54,10 @@ pub mod ratspeak_vault::native
 pub struct ratspeak_vault::native::NativeKeystore
 impl ratspeak_vault::profile_key::Keystore for ratspeak_vault::native::NativeKeystore
 pub fn ratspeak_vault::native::NativeKeystore::delete(&self, &str) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::native::NativeKeystore::keeps_counts(&self) -> bool
 pub fn ratspeak_vault::native::NativeKeystore::name(&self) -> &'static str
 pub fn ratspeak_vault::native::NativeKeystore::read(&self, &str) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::native::NativeKeystore::synced(&self) -> core::option::Option<&dyn ratspeak_vault::profile_key::SyncedSecrets>
 pub fn ratspeak_vault::native::NativeKeystore::write(&self, &str, &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
 pub mod ratspeak_vault::opened
 pub enum ratspeak_vault::opened::KeystoreChoice
@@ -47,14 +65,69 @@ pub ratspeak_vault::opened::KeystoreChoice::File
 pub ratspeak_vault::opened::KeystoreChoice::Native
 impl ratspeak_vault::opened::KeystoreChoice
 pub fn ratspeak_vault::opened::KeystoreChoice::for_apps() -> Self
+pub enum ratspeak_vault::opened::Left
+pub ratspeak_vault::opened::Left::Locked
+pub ratspeak_vault::opened::Left::Open
+pub ratspeak_vault::opened::Left::Typed
 pub fn ratspeak_vault::opened::admit(&std::path::Path, &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::opened::admit_readable(&std::path::Path) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::opened::discard(&std::path::Path, &std::path::Path)
+pub fn ratspeak_vault::opened::fold_pin(&std::path::Path, &str, &str, &ratspeak_vault::VaultJob) -> core::result::Result<(rns_identity::identity::Identity, bool), ratspeak_vault::profile_key::passcode::PasscodeError>
+pub fn ratspeak_vault::opened::fold_same_pins(&std::path::Path, &str, &ratspeak_vault::VaultJob)
 pub fn ratspeak_vault::opened::forget(&std::path::Path)
+pub fn ratspeak_vault::opened::forget_unlocked(&std::path::Path) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::has_passcode(&std::path::Path) -> core::result::Result<bool, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::is_encrypted(&std::path::Path) -> core::io::error::Result<core::option::Option<bool>>
+pub fn ratspeak_vault::opened::is_synced(&std::path::Path) -> core::result::Result<core::option::Option<bool>, ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::opened::key(&std::path::Path) -> core::result::Result<core::option::Option<ratspeak_vault::profile_key::ProfileKey>, ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::opened::key_or_new(&std::path::Path, ratspeak_vault::opened::KeystoreChoice) -> core::result::Result<ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::passcode_is_digits(&std::path::Path) -> core::result::Result<core::option::Option<bool>, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::passcode_wait(&std::path::Path) -> core::result::Result<(u32, core::time::Duration), ratspeak_vault::profile_key::passcode::PasscodeError>
 pub fn ratspeak_vault::opened::recover(&std::path::Path, &str, &[u8], ratspeak_vault::opened::KeystoreChoice) -> core::result::Result<ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::recover_in_place(&std::path::Path, &str, &[u8]) -> core::result::Result<ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::remove_passcode(&std::path::Path) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::set_left(&std::path::Path, ratspeak_vault::profile_key::passcode::Left) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::set_passcode(&std::path::Path, &str) -> core::result::Result<(), ratspeak_vault::profile_key::passcode::PasscodeError>
+pub fn ratspeak_vault::opened::set_synced(&std::path::Path, bool) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::opened::stretch_for_pins(&std::path::Path, &str) -> core::result::Result<(), ratspeak_vault::profile_key::passcode::PasscodeError>
+pub fn ratspeak_vault::opened::unlock(&std::path::Path, &str) -> core::result::Result<ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::passcode::PasscodeError>
+pub fn ratspeak_vault::opened::was_left(&std::path::Path) -> core::result::Result<ratspeak_vault::profile_key::passcode::Left, ratspeak_vault::profile_key::ProfileKeyError>
 pub mod ratspeak_vault::profile_key
+pub mod ratspeak_vault::profile_key::passcode
+pub enum ratspeak_vault::profile_key::passcode::Left
+pub ratspeak_vault::profile_key::passcode::Left::Locked
+pub ratspeak_vault::profile_key::passcode::Left::Open
+pub ratspeak_vault::profile_key::passcode::Left::Typed
+pub enum ratspeak_vault::profile_key::passcode::PasscodeError
+pub ratspeak_vault::profile_key::passcode::PasscodeError::Key(ratspeak_vault::profile_key::ProfileKeyError)
+pub ratspeak_vault::profile_key::passcode::PasscodeError::NoPasscode
+pub ratspeak_vault::profile_key::passcode::PasscodeError::TooCommon
+pub ratspeak_vault::profile_key::passcode::PasscodeError::TooShort
+pub ratspeak_vault::profile_key::passcode::PasscodeError::Unchecked(ratspeak_vault::VaultError)
+pub ratspeak_vault::profile_key::passcode::PasscodeError::Wait
+pub ratspeak_vault::profile_key::passcode::PasscodeError::Wait::misses: u32
+pub ratspeak_vault::profile_key::passcode::PasscodeError::Wait::wait: core::time::Duration
+pub ratspeak_vault::profile_key::passcode::PasscodeError::Wrong
+pub ratspeak_vault::profile_key::passcode::PasscodeError::Wrong::misses: u32
+pub ratspeak_vault::profile_key::passcode::PasscodeError::Wrong::wait: core::time::Duration
+impl ratspeak_vault::profile_key::passcode::PasscodeError
+pub fn ratspeak_vault::profile_key::passcode::PasscodeError::reason(&self) -> &'static str
+pub fn ratspeak_vault::profile_key::passcode::PasscodeError::words(&self) -> alloc::string::String
+pub const ratspeak_vault::profile_key::passcode::MIN_PASSCODE_CHARS: usize
+pub fn ratspeak_vault::profile_key::passcode::acceptable(&str) -> core::result::Result<(), ratspeak_vault::profile_key::passcode::PasscodeError>
+pub fn ratspeak_vault::profile_key::passcode::forget_opened(&std::path::Path) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::passcode::is_digits(&std::path::Path) -> core::result::Result<core::option::Option<bool>, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::passcode::is_set(&std::path::Path) -> core::result::Result<bool, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::passcode::keep_opened(&std::path::Path, &ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::passcode::Left, &[&dyn ratspeak_vault::profile_key::Keystore], &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::passcode::open(&std::path::Path, &[&dyn ratspeak_vault::profile_key::Keystore], &str, core::time::Duration) -> core::result::Result<ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::passcode::PasscodeError>
+pub fn ratspeak_vault::profile_key::passcode::opened(&std::path::Path, &[&dyn ratspeak_vault::profile_key::Keystore], &[u8]) -> core::result::Result<core::option::Option<(ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::passcode::Left)>, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::passcode::remove(&std::path::Path, &ratspeak_vault::profile_key::ProfileKey, &dyn ratspeak_vault::profile_key::Keystore) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::passcode::set(&std::path::Path, &ratspeak_vault::profile_key::ProfileKey, &str, &dyn ratspeak_vault::profile_key::Keystore) -> core::result::Result<(), ratspeak_vault::profile_key::passcode::PasscodeError>
+pub fn ratspeak_vault::profile_key::passcode::wait_after(u32) -> core::time::Duration
+pub fn ratspeak_vault::profile_key::passcode::wait_refusal(&str, core::time::Duration) -> alloc::string::String
+pub fn ratspeak_vault::profile_key::passcode::wait_words(core::time::Duration) -> alloc::string::String
+pub fn ratspeak_vault::profile_key::passcode::waiting(&std::path::Path, &[&dyn ratspeak_vault::profile_key::Keystore], core::time::Duration) -> core::result::Result<(u32, core::time::Duration), ratspeak_vault::profile_key::passcode::PasscodeError>
+pub fn ratspeak_vault::profile_key::passcode::wrong_words(&str, u32, core::time::Duration) -> alloc::string::String
 pub enum ratspeak_vault::profile_key::KeystoreError
 pub ratspeak_vault::profile_key::KeystoreError::Missing
 pub ratspeak_vault::profile_key::KeystoreError::Unavailable(alloc::string::String)
@@ -64,6 +137,7 @@ pub ratspeak_vault::profile_key::ProfileKeyError::Io(core::io::error::Error)
 pub ratspeak_vault::profile_key::ProfileKeyError::KeystoreUnavailable(alloc::string::String)
 pub ratspeak_vault::profile_key::ProfileKeyError::Newer(u32)
 pub ratspeak_vault::profile_key::ProfileKeyError::NotOnThisDevice
+pub ratspeak_vault::profile_key::ProfileKeyError::PasscodeNeeded
 pub ratspeak_vault::profile_key::ProfileKeyError::WrongKey
 impl ratspeak_vault::profile_key::ProfileKeyError
 pub fn ratspeak_vault::profile_key::ProfileKeyError::kind(&self) -> &'static str
@@ -76,8 +150,10 @@ pub fn ratspeak_vault::profile_key::FileKeystore::at(std::path::PathBuf) -> Self
 pub fn ratspeak_vault::profile_key::FileKeystore::beside(&std::path::Path) -> Self
 impl ratspeak_vault::profile_key::Keystore for ratspeak_vault::profile_key::FileKeystore
 pub fn ratspeak_vault::profile_key::FileKeystore::delete(&self, &str) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::profile_key::FileKeystore::keeps_counts(&self) -> bool
 pub fn ratspeak_vault::profile_key::FileKeystore::name(&self) -> &'static str
 pub fn ratspeak_vault::profile_key::FileKeystore::read(&self, &str) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::profile_key::FileKeystore::synced(&self) -> core::option::Option<&dyn ratspeak_vault::profile_key::SyncedSecrets>
 pub fn ratspeak_vault::profile_key::FileKeystore::write(&self, &str, &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
 pub struct ratspeak_vault::profile_key::ProfileKey(_)
 impl ratspeak_vault::profile_key::ProfileKey
@@ -90,30 +166,43 @@ pub const ratspeak_vault::profile_key::KEY_FILE_COPY: &str
 pub const ratspeak_vault::profile_key::RESTORED_SECRET: &str
 pub trait ratspeak_vault::profile_key::Keystore: core::marker::Send + core::marker::Sync
 pub fn ratspeak_vault::profile_key::Keystore::delete(&self, &str) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::profile_key::Keystore::keeps_counts(&self) -> bool
 pub fn ratspeak_vault::profile_key::Keystore::name(&self) -> &'static str
 pub fn ratspeak_vault::profile_key::Keystore::read(&self, &str) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::profile_key::Keystore::synced(&self) -> core::option::Option<&dyn ratspeak_vault::profile_key::SyncedSecrets>
 pub fn ratspeak_vault::profile_key::Keystore::write(&self, &str, &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
 impl ratspeak_vault::profile_key::Keystore for ratspeak_vault::native::NativeKeystore
 pub fn ratspeak_vault::native::NativeKeystore::delete(&self, &str) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::native::NativeKeystore::keeps_counts(&self) -> bool
 pub fn ratspeak_vault::native::NativeKeystore::name(&self) -> &'static str
 pub fn ratspeak_vault::native::NativeKeystore::read(&self, &str) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::native::NativeKeystore::synced(&self) -> core::option::Option<&dyn ratspeak_vault::profile_key::SyncedSecrets>
 pub fn ratspeak_vault::native::NativeKeystore::write(&self, &str, &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
 impl ratspeak_vault::profile_key::Keystore for ratspeak_vault::profile_key::FileKeystore
 pub fn ratspeak_vault::profile_key::FileKeystore::delete(&self, &str) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::profile_key::FileKeystore::keeps_counts(&self) -> bool
 pub fn ratspeak_vault::profile_key::FileKeystore::name(&self) -> &'static str
 pub fn ratspeak_vault::profile_key::FileKeystore::read(&self, &str) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::profile_key::FileKeystore::synced(&self) -> core::option::Option<&dyn ratspeak_vault::profile_key::SyncedSecrets>
 pub fn ratspeak_vault::profile_key::FileKeystore::write(&self, &str, &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
+pub trait ratspeak_vault::profile_key::SyncedSecrets: core::marker::Send + core::marker::Sync
+pub fn ratspeak_vault::profile_key::SyncedSecrets::delete(&self, &str, core::option::Option<&str>) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::profile_key::SyncedSecrets::read(&self, &str, &str) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, ratspeak_vault::profile_key::KeystoreError>
+pub fn ratspeak_vault::profile_key::SyncedSecrets::write(&self, &str, &str, &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::KeystoreError>
 pub fn ratspeak_vault::profile_key::add_identity(&std::path::Path, &ratspeak_vault::profile_key::ProfileKey, &str, &[u8]) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::create(&std::path::Path, &dyn ratspeak_vault::profile_key::Keystore) -> core::result::Result<ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::discard(&std::path::Path, &dyn ratspeak_vault::profile_key::Keystore) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::exists(&std::path::Path) -> bool
 pub fn ratspeak_vault::profile_key::identities(&std::path::Path) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::is_synced(&std::path::Path, &dyn ratspeak_vault::profile_key::Keystore) -> core::result::Result<core::option::Option<bool>, ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::name(&std::path::Path) -> core::result::Result<core::option::Option<alloc::string::String>, ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::open(&std::path::Path, &[&dyn ratspeak_vault::profile_key::Keystore]) -> core::result::Result<core::option::Option<ratspeak_vault::profile_key::ProfileKey>, ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::recover(&std::path::Path, &str, &[u8], &dyn ratspeak_vault::profile_key::Keystore) -> core::result::Result<ratspeak_vault::profile_key::ProfileKey, ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::remove(&std::path::Path) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::remove_identities(&std::path::Path) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
 pub fn ratspeak_vault::profile_key::remove_identity(&std::path::Path, &str) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::set_synced(&std::path::Path, &dyn ratspeak_vault::profile_key::Keystore, bool) -> core::result::Result<(), ratspeak_vault::profile_key::ProfileKeyError>
+pub fn ratspeak_vault::profile_key::store_of<'a>(&std::path::Path, &[&'a dyn ratspeak_vault::profile_key::Keystore]) -> core::result::Result<&'a dyn ratspeak_vault::profile_key::Keystore, ratspeak_vault::profile_key::ProfileKeyError>
 pub mod ratspeak_vault::recovery
 pub enum ratspeak_vault::recovery::RecoverError
 pub ratspeak_vault::recovery::RecoverError::BackupPin
@@ -127,7 +216,13 @@ pub const ratspeak_vault::recovery::RecoverError::ALL: [Self; 6]
 pub const fn ratspeak_vault::recovery::RecoverError::reason(self) -> &'static str
 impl core::convert::From<ratspeak_vault::profile_key::ProfileKeyError> for ratspeak_vault::recovery::RecoverError
 pub fn ratspeak_vault::recovery::RecoverError::from(ratspeak_vault::profile_key::ProfileKeyError) -> Self
+pub const ratspeak_vault::recovery::PROFILE_ENTRIES: [&str; 4]
+pub fn ratspeak_vault::recovery::delete_abandoned(&std::path::Path) -> core::io::error::Result<()>
+pub fn ratspeak_vault::recovery::end_passcode(&std::path::Path, &str, core::option::Option<&str>) -> core::result::Result<(), ratspeak_vault::recovery::RecoverError>
+pub fn ratspeak_vault::recovery::opens(&std::path::Path) -> bool
 pub fn ratspeak_vault::recovery::recover(&std::path::Path, &str, core::option::Option<&str>, ratspeak_vault::opened::KeystoreChoice) -> core::result::Result<(), ratspeak_vault::recovery::RecoverError>
+pub fn ratspeak_vault::recovery::start_over(&std::path::Path) -> core::result::Result<(), ratspeak_vault::recovery::RecoverError>
+pub fn ratspeak_vault::recovery::unlock(&std::path::Path, &str) -> core::result::Result<(), ratspeak_vault::profile_key::passcode::PasscodeError>
 pub mod ratspeak_vault::seal
 pub struct ratspeak_vault::seal::SealKey(_)
 impl ratspeak_vault::seal::SealKey
@@ -205,11 +300,14 @@ pub ratspeak_vault::VaultError::InvalidFormat(alloc::string::String)
 pub ratspeak_vault::VaultError::Io(alloc::string::String)
 pub ratspeak_vault::VaultError::Kdf(alloc::string::String)
 pub ratspeak_vault::VaultError::NoRoom
-pub ratspeak_vault::VaultError::PinAttemptsExhausted
 pub ratspeak_vault::VaultError::RecoveryRequired(alloc::string::String)
 pub ratspeak_vault::VaultError::UnsupportedCost
+pub ratspeak_vault::VaultError::Wait
+pub ratspeak_vault::VaultError::Wait::misses: u32
+pub ratspeak_vault::VaultError::Wait::wait: core::time::Duration
 pub ratspeak_vault::VaultError::WrongPin
-pub ratspeak_vault::VaultError::WrongPin::tries_left: u8
+pub ratspeak_vault::VaultError::WrongPin::misses: u32
+pub ratspeak_vault::VaultError::WrongPin::wait: core::time::Duration
 pub struct ratspeak_vault::EncryptedVault
 pub ratspeak_vault::EncryptedVault::kdf: alloc::string::String
 pub ratspeak_vault::EncryptedVault::m_cost: u32
@@ -221,6 +319,8 @@ pub ratspeak_vault::EncryptedVault::token: alloc::string::String
 pub ratspeak_vault::EncryptedVault::version: u32
 pub struct ratspeak_vault::PreparedProtection
 pub struct ratspeak_vault::PreparedUnprotection
+impl ratspeak_vault::PreparedUnprotection
+pub fn ratspeak_vault::PreparedUnprotection::key(&self) -> &[u8; 64]
 pub struct ratspeak_vault::UnlockedVault
 impl ratspeak_vault::UnlockedVault
 pub fn ratspeak_vault::UnlockedVault::key(&self) -> &[u8; 64]
@@ -252,7 +352,6 @@ pub const ratspeak_vault::MAX_HEX_IMPORT_BYTES: usize
 pub const ratspeak_vault::MAX_IDENTITY_IMPORT_BYTES: usize
 pub const ratspeak_vault::MAX_OUTER_WHITESPACE_BYTES: usize
 pub const ratspeak_vault::MAX_PASSCODE_BYTES: usize
-pub const ratspeak_vault::MAX_PIN_ATTEMPTS: u8
 pub const ratspeak_vault::MAX_SEED_BYTES: usize
 pub const ratspeak_vault::MAX_VAULT_JSON_BYTES: usize
 pub const ratspeak_vault::SEED_FILE: &str

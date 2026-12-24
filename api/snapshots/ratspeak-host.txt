@@ -116,6 +116,7 @@ pub struct ratspeak_host::client_alerts::ClientAlertsHub
 impl ratspeak_host::client_alerts::ClientAlertsHub
 pub fn ratspeak_host::client_alerts::ClientAlertsHub::registrations(&self) -> ratspeak_api::system::ClientAlerts
 pub struct ratspeak_host::client_alerts::Conditions
+pub ratspeak_host::client_alerts::Conditions::locked: bool
 pub ratspeak_host::client_alerts::Conditions::messenger_visible: bool
 pub ratspeak_host::client_alerts::Conditions::notifications_on: bool
 pub struct ratspeak_host::client_alerts::Posted
@@ -144,6 +145,18 @@ pub async fn ratspeak_host::commands::activity::activity_set_profile(ratspeak_ho
 pub async fn ratspeak_host::commands::activity::activity_start(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::activity::ActivityStatus>
 pub async fn ratspeak_host::commands::activity::activity_status(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::activity::ActivityStatus>
 pub async fn ratspeak_host::commands::activity::activity_stop(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::activity::ActivityStatus>
+pub mod ratspeak_host::commands::app_lock
+pub async fn ratspeak_host::commands::app_lock::add_app_lock_key(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
+pub async fn ratspeak_host::commands::app_lock::api_app_lock(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
+pub async fn ratspeak_host::commands::app_lock::app_in_use(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::Ack>
+pub async fn ratspeak_host::commands::app_lock::app_lock_challenge(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::LockChallenge>
+pub async fn ratspeak_host::commands::app_lock::lock_app(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
+pub async fn ratspeak_host::commands::app_lock::recover_app_lock(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::Secret, core::option::Option<ratspeak_api::Secret>) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
+pub async fn ratspeak_host::commands::app_lock::remove_app_passcode(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::Secret) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
+pub async fn ratspeak_host::commands::app_lock::set_app_lock_biometrics(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, bool) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
+pub async fn ratspeak_host::commands::app_lock::set_app_lock_minutes(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, core::option::Option<u32>) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
+pub async fn ratspeak_host::commands::app_lock::set_app_passcode(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::Secret, core::option::Option<ratspeak_api::Secret>) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
+pub async fn ratspeak_host::commands::app_lock::unlock_app(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String, alloc::string::String) -> ratspeak_host::error::AppResult<ratspeak_api::app_lock::AppLock>
 pub mod ratspeak_host::commands::ble
 pub enum ratspeak_host::commands::ble::BleRnodeNativeFailureCode
 pub ratspeak_host::commands::ble::BleRnodeNativeFailureCode::BondTimeout
@@ -277,7 +290,6 @@ pub async fn ratspeak_host::commands::hardware::hw_remove(ratspeak_host::State<'
 pub async fn ratspeak_host::commands::hardware::hw_reset_piv(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::Ack>
 pub async fn ratspeak_host::commands::hardware::hw_restore(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::Secret, ratspeak_api::Secret, core::option::Option<ratspeak_api::Secret>, alloc::string::String, bool) -> ratspeak_host::error::AppResult<ratspeak_api::identity::HardwareIdentity>
 pub mod ratspeak_host::commands::identity
-pub const ratspeak_host::commands::identity::IDENTITY_ERASED: &str
 pub async fn ratspeak_host::commands::identity::api_activate_identity(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String) -> ratspeak_host::error::AppResult<ratspeak_api::identity::IdentitySwitched>
 pub async fn ratspeak_host::commands::identity::api_create_identity(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::identity::CreateIdentityArgs) -> ratspeak_host::error::AppResult<ratspeak_api::identity::IdentityImported>
 pub async fn ratspeak_host::commands::identity::api_delete_identity(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String, core::option::Option<bool>) -> ratspeak_host::error::AppResult<()>
@@ -292,6 +304,7 @@ pub async fn ratspeak_host::commands::identity::api_set_display_name(ratspeak_ho
 pub async fn ratspeak_host::commands::identity::remove_identity_passcode(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::identity::RemovePasscodeArgs) -> ratspeak_host::error::AppResult<ratspeak_api::Ack>
 pub async fn ratspeak_host::commands::identity::restore_seed_identity(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::identity::RestoreSeedArgs) -> ratspeak_host::error::AppResult<ratspeak_api::identity::IdentityImported>
 pub async fn ratspeak_host::commands::identity::reveal_identity_mnemonic(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::identity::RevealMnemonicArgs) -> ratspeak_host::error::AppResult<ratspeak_api::identity::RevealedMnemonic>
+pub async fn ratspeak_host::commands::identity::set_identity_backup(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String, ratspeak_api::identity::BackupState) -> ratspeak_host::error::AppResult<ratspeak_api::Ack>
 pub async fn ratspeak_host::commands::identity::set_identity_passcode(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::identity::SetPasscodeArgs) -> ratspeak_host::error::AppResult<ratspeak_api::Ack>
 pub async fn ratspeak_host::commands::identity::set_identity_status(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, core::option::Option<alloc::string::String>) -> ratspeak_host::error::AppResult<ratspeak_api::identity::IdentityStatusSet>
 pub async fn ratspeak_host::commands::identity::set_profile(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>) -> ratspeak_host::error::AppResult<ratspeak_api::identity::ProfileSaved>
@@ -312,6 +325,7 @@ pub async fn ratspeak_host::commands::interfaces::api_ble_peer_status(ratspeak_h
 pub async fn ratspeak_host::commands::interfaces::api_connection_history(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<alloc::vec::Vec<ratspeak_api::interfaces::ConnectionHistoryEntry>>
 pub async fn ratspeak_host::commands::interfaces::api_delete_connection_history(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, i64) -> ratspeak_host::error::AppResult<()>
 pub async fn ratspeak_host::commands::interfaces::api_interface_lifecycle(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::interfaces::InterfaceLifecycleSnapshot>
+pub async fn ratspeak_host::commands::interfaces::api_key_sync(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::settings::KeySync>
 pub async fn ratspeak_host::commands::interfaces::api_list_network_interfaces() -> ratspeak_host::error::AppResult<ratspeak_api::interfaces::NetworkInterfaceList>
 pub async fn ratspeak_host::commands::interfaces::api_notification_settings(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>) -> ratspeak_host::error::AppResult<ratspeak_api::settings::NotificationSettings>
 pub async fn ratspeak_host::commands::interfaces::api_rnode_presets() -> ratspeak_host::error::AppResult<ratspeak_api::interfaces::RadioCatalog>
@@ -348,6 +362,7 @@ pub async fn ratspeak_host::commands::interfaces::set_haptics_enabled(ratspeak_h
 pub async fn ratspeak_host::commands::interfaces::set_hardware_lock_timeout(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, u64) -> ratspeak_host::error::AppResult<ratspeak_api::settings::LockTimeout>
 pub async fn ratspeak_host::commands::interfaces::set_hide_callers(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, bool) -> ratspeak_host::error::AppResult<ratspeak_api::settings::NotificationSettings>
 pub async fn ratspeak_host::commands::interfaces::set_hide_known_spam_peers(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, bool) -> ratspeak_host::error::AppResult<ratspeak_api::settings::Toggled>
+pub async fn ratspeak_host::commands::interfaces::set_key_sync(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, bool) -> ratspeak_host::error::AppResult<ratspeak_api::settings::KeySync>
 pub async fn ratspeak_host::commands::interfaces::set_lxmf_keep_trying(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, bool) -> ratspeak_host::error::AppResult<ratspeak_api::settings::KeepTrying>
 pub async fn ratspeak_host::commands::interfaces::set_lxmf_limit_1mb(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, bool) -> ratspeak_host::error::AppResult<ratspeak_api::settings::IncomingLimit>
 pub async fn ratspeak_host::commands::interfaces::set_notification_preview(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::settings::NotificationPreview) -> ratspeak_host::error::AppResult<ratspeak_api::settings::NotificationSettings>
@@ -361,6 +376,7 @@ pub fn ratspeak_host::commands::interfaces::spawn_auto_event_broadcaster(&alloc:
 pub fn ratspeak_host::commands::interfaces::spawn_interface_reattacher(&alloc::sync::Arc<ratspeak_runtime::state::AppState>)
 pub async fn ratspeak_host::commands::interfaces::trust_link_host(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String) -> ratspeak_host::error::AppResult<ratspeak_api::settings::TrustedLinkHosts>
 pub async fn ratspeak_host::commands::interfaces::untrust_link_host(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String) -> ratspeak_host::error::AppResult<ratspeak_api::settings::TrustedLinkHosts>
+pub async fn ratspeak_host::commands::interfaces::update_auto_interface(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, alloc::string::String, alloc::string::String, ratspeak_api::interfaces::AutoInterfaceOptions) -> ratspeak_host::error::AppResult<ratspeak_api::interfaces::InterfaceQueued>
 pub async fn ratspeak_host::commands::interfaces::update_backbone_connection(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::interfaces::UpdateBackboneConnectionArgs) -> ratspeak_host::error::AppResult<ratspeak_api::interfaces::InterfaceQueued>
 pub async fn ratspeak_host::commands::interfaces::update_backbone_server(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::interfaces::UpdateBackboneServerArgs) -> ratspeak_host::error::AppResult<ratspeak_api::interfaces::InterfaceQueued>
 pub async fn ratspeak_host::commands::interfaces::update_lora_interface(ratspeak_host::State<'_, alloc::sync::Arc<ratspeak_runtime::state::AppState>>, ratspeak_api::interfaces::UpdateLoraArgs) -> ratspeak_host::error::AppResult<ratspeak_api::interfaces::InterfaceQueued>
@@ -534,6 +550,7 @@ pub ratspeak_host::embedded::Failure::LegacyProfile
 pub ratspeak_host::embedded::Failure::NewerSchema
 pub ratspeak_host::embedded::Failure::NoSpace
 pub ratspeak_host::embedded::Failure::NoSpace::short_by: core::option::Option<u64>
+pub ratspeak_host::embedded::Failure::PasscodeNeeded
 pub ratspeak_host::embedded::Failure::ProfileBusy
 pub ratspeak_host::embedded::Failure::SchemaMismatch
 pub ratspeak_host::embedded::Failure::SocketPath
@@ -618,6 +635,7 @@ pub fn ratspeak_host::events::app_kind(&str) -> core::option::Option<ratspeak_ip
 pub fn ratspeak_host::events::delivers(ratspeak_ipc::message::ClientKind, &str) -> bool
 pub fn ratspeak_host::events::delivers_event(ratspeak_ipc::message::ClientKind, &ratspeak_ipc::message::EventEnvelope) -> bool
 pub fn ratspeak_host::events::delivers_live(ratspeak_ipc::message::ClientKind, &ratspeak_ipc::message::EventEnvelope, bool) -> bool
+pub fn ratspeak_host::events::while_locked<'a>(&ratspeak_runtime::state::AppState, &'a ratspeak_ipc::message::EventEnvelope) -> core::option::Option<alloc::borrow::Cow<'a, ratspeak_ipc::message::EventEnvelope>>
 pub mod ratspeak_host::handover_check
 pub enum ratspeak_host::handover_check::CheckError
 pub ratspeak_host::handover_check::CheckError::Damaged(alloc::string::String)
@@ -647,6 +665,7 @@ pub ratspeak_host::host::ClientTrust::SameUser
 pub enum ratspeak_host::host::KeyFailure
 pub ratspeak_host::host::KeyFailure::KeystoreUnavailable
 pub ratspeak_host::host::KeyFailure::Lost
+pub ratspeak_host::host::KeyFailure::PasscodeNeeded
 impl ratspeak_host::host::KeyFailure
 pub const fn ratspeak_host::host::KeyFailure::reason(self) -> &'static str
 pub struct ratspeak_host::host::Host
@@ -695,12 +714,15 @@ pub type ratspeak_host::host::HostError = alloc::boxed::Box<(dyn core::error::Er
 pub mod ratspeak_host::limits
 #[non_exhaustive] pub struct ratspeak_host::limits::HostLimits
 pub ratspeak_host::limits::HostLimits::activity: ratspeak_runtime::limits::ActivityLimits
+pub ratspeak_host::limits::HostLimits::apps_stretch: bool
 pub ratspeak_host::limits::HostLimits::client_byte_budget: usize
 pub ratspeak_host::limits::HostLimits::db_pool: ratspeak_db::db::PoolConfig
 pub ratspeak_host::limits::HostLimits::event_live_capacity: usize
 pub ratspeak_host::limits::HostLimits::event_ring_bytes: usize
 pub ratspeak_host::limits::HostLimits::event_ring_capacity: usize
+pub ratspeak_host::limits::HostLimits::free_page_release: core::option::Option<core::time::Duration>
 pub ratspeak_host::limits::HostLimits::hashlist_maxsize: core::option::Option<usize>
+pub ratspeak_host::limits::HostLimits::known_destinations_max: core::option::Option<usize>
 pub ratspeak_host::limits::HostLimits::max_blocking_threads: core::option::Option<usize>
 pub ratspeak_host::limits::HostLimits::transfer_limit_bytes: core::option::Option<usize>
 pub ratspeak_host::limits::HostLimits::worker_threads: core::option::Option<usize>
@@ -840,12 +862,15 @@ pub ratspeak_host::ClientAlert::text: alloc::string::String
 pub ratspeak_host::ClientAlert::title: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ratspeak_host::HostLimits
 pub ratspeak_host::HostLimits::activity: ratspeak_runtime::limits::ActivityLimits
+pub ratspeak_host::HostLimits::apps_stretch: bool
 pub ratspeak_host::HostLimits::client_byte_budget: usize
 pub ratspeak_host::HostLimits::db_pool: ratspeak_db::db::PoolConfig
 pub ratspeak_host::HostLimits::event_live_capacity: usize
 pub ratspeak_host::HostLimits::event_ring_bytes: usize
 pub ratspeak_host::HostLimits::event_ring_capacity: usize
+pub ratspeak_host::HostLimits::free_page_release: core::option::Option<core::time::Duration>
 pub ratspeak_host::HostLimits::hashlist_maxsize: core::option::Option<usize>
+pub ratspeak_host::HostLimits::known_destinations_max: core::option::Option<usize>
 pub ratspeak_host::HostLimits::max_blocking_threads: core::option::Option<usize>
 pub ratspeak_host::HostLimits::transfer_limit_bytes: core::option::Option<usize>
 pub ratspeak_host::HostLimits::worker_threads: core::option::Option<usize>

@@ -295,6 +295,79 @@ pub struct ratspeak_api::activity::StopActivity
 impl ratspeak_api::Command for ratspeak_api::activity::StopActivity
 pub type ratspeak_api::activity::StopActivity::Reply = ratspeak_api::activity::ActivityStatus
 pub const ratspeak_api::activity::StopActivity::NAME: &'static str
+pub mod ratspeak_api::app_lock
+pub struct ratspeak_api::app_lock::AddAppLockKey
+pub ratspeak_api::app_lock::AddAppLockKey::key: alloc::string::String
+impl ratspeak_api::Command for ratspeak_api::app_lock::AddAppLockKey
+pub type ratspeak_api::app_lock::AddAppLockKey::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::AddAppLockKey::NAME: &'static str
+pub struct ratspeak_api::app_lock::AppInUse
+impl ratspeak_api::Command for ratspeak_api::app_lock::AppInUse
+pub type ratspeak_api::app_lock::AppInUse::Reply = ratspeak_api::Ack
+pub const ratspeak_api::app_lock::AppInUse::NAME: &'static str
+pub struct ratspeak_api::app_lock::AppLock
+pub ratspeak_api::app_lock::AppLock::available: bool
+pub ratspeak_api::app_lock::AppLock::biometrics: bool
+pub ratspeak_api::app_lock::AppLock::biometrics_ready: bool
+pub ratspeak_api::app_lock::AppLock::digits: core::option::Option<bool>
+pub ratspeak_api::app_lock::AppLock::ended: bool
+pub ratspeak_api::app_lock::AppLock::locked: bool
+pub ratspeak_api::app_lock::AppLock::minutes: core::option::Option<u32>
+pub ratspeak_api::app_lock::AppLock::misses: u32
+pub ratspeak_api::app_lock::AppLock::passcode: bool
+pub ratspeak_api::app_lock::AppLock::wait_secs: u64
+pub struct ratspeak_api::app_lock::AppLockChallenge
+impl ratspeak_api::Command for ratspeak_api::app_lock::AppLockChallenge
+pub type ratspeak_api::app_lock::AppLockChallenge::Reply = ratspeak_api::app_lock::LockChallenge
+pub const ratspeak_api::app_lock::AppLockChallenge::NAME: &'static str
+pub struct ratspeak_api::app_lock::AppLockChanged
+pub ratspeak_api::app_lock::AppLockChanged::locked: bool
+pub ratspeak_api::app_lock::AppLockChanged::passcode: bool
+pub struct ratspeak_api::app_lock::GetAppLock
+impl ratspeak_api::Command for ratspeak_api::app_lock::GetAppLock
+pub type ratspeak_api::app_lock::GetAppLock::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::GetAppLock::NAME: &'static str
+pub struct ratspeak_api::app_lock::LockApp
+impl ratspeak_api::Command for ratspeak_api::app_lock::LockApp
+pub type ratspeak_api::app_lock::LockApp::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::LockApp::NAME: &'static str
+pub struct ratspeak_api::app_lock::LockChallenge
+pub ratspeak_api::app_lock::LockChallenge::challenge: alloc::string::String
+pub struct ratspeak_api::app_lock::RecoverAppLock
+pub ratspeak_api::app_lock::RecoverAppLock::pin: core::option::Option<ratspeak_api::Secret>
+pub ratspeak_api::app_lock::RecoverAppLock::secret: ratspeak_api::Secret
+impl ratspeak_api::Command for ratspeak_api::app_lock::RecoverAppLock
+pub type ratspeak_api::app_lock::RecoverAppLock::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::RecoverAppLock::NAME: &'static str
+pub struct ratspeak_api::app_lock::RemoveAppPasscode
+pub ratspeak_api::app_lock::RemoveAppPasscode::current: ratspeak_api::Secret
+impl ratspeak_api::Command for ratspeak_api::app_lock::RemoveAppPasscode
+pub type ratspeak_api::app_lock::RemoveAppPasscode::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::RemoveAppPasscode::NAME: &'static str
+pub struct ratspeak_api::app_lock::SetAppLockBiometrics
+pub ratspeak_api::app_lock::SetAppLockBiometrics::enabled: bool
+impl ratspeak_api::Command for ratspeak_api::app_lock::SetAppLockBiometrics
+pub type ratspeak_api::app_lock::SetAppLockBiometrics::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::SetAppLockBiometrics::NAME: &'static str
+pub struct ratspeak_api::app_lock::SetAppLockMinutes
+pub ratspeak_api::app_lock::SetAppLockMinutes::minutes: core::option::Option<u32>
+impl ratspeak_api::Command for ratspeak_api::app_lock::SetAppLockMinutes
+pub type ratspeak_api::app_lock::SetAppLockMinutes::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::SetAppLockMinutes::NAME: &'static str
+pub struct ratspeak_api::app_lock::SetAppPasscode
+pub ratspeak_api::app_lock::SetAppPasscode::current: core::option::Option<ratspeak_api::Secret>
+pub ratspeak_api::app_lock::SetAppPasscode::passcode: ratspeak_api::Secret
+impl ratspeak_api::Command for ratspeak_api::app_lock::SetAppPasscode
+pub type ratspeak_api::app_lock::SetAppPasscode::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::SetAppPasscode::NAME: &'static str
+pub struct ratspeak_api::app_lock::UnlockApp
+pub ratspeak_api::app_lock::UnlockApp::key: alloc::string::String
+pub ratspeak_api::app_lock::UnlockApp::signature: alloc::string::String
+impl ratspeak_api::Command for ratspeak_api::app_lock::UnlockApp
+pub type ratspeak_api::app_lock::UnlockApp::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::UnlockApp::NAME: &'static str
+pub const ratspeak_api::app_lock::DEFAULT_LOCK_MINUTES: u32
+pub const ratspeak_api::app_lock::LOCK_MINUTES: &[u32]
 pub mod ratspeak_api::attention
 pub enum ratspeak_api::attention::Attention
 pub ratspeak_api::attention::Attention::Call
@@ -1383,6 +1456,10 @@ pub enum ratspeak_api::events::AnnouncesCleared
 impl ratspeak_api::Event for ratspeak_api::events::AnnouncesCleared
 pub type ratspeak_api::events::AnnouncesCleared::Payload = ratspeak_api::network::AnnouncesCleared
 pub const ratspeak_api::events::AnnouncesCleared::NAME: &'static str
+pub enum ratspeak_api::events::AppLockChanged
+impl ratspeak_api::Event for ratspeak_api::events::AppLockChanged
+pub type ratspeak_api::events::AppLockChanged::Payload = ratspeak_api::app_lock::AppLockChanged
+pub const ratspeak_api::events::AppLockChanged::NAME: &'static str
 pub enum ratspeak_api::events::AppRoute
 impl ratspeak_api::Event for ratspeak_api::events::AppRoute
 pub type ratspeak_api::events::AppRoute::Payload = ratspeak_api::system::AppRoute
@@ -1853,6 +1930,10 @@ pub ratspeak_api::games::SendGameActionArgs::dest_hash: alloc::string::String
 pub ratspeak_api::games::SendGameActionArgs::payload: core::option::Option<serde_json::value::Value>
 pub ratspeak_api::games::SendGameActionArgs::session_id: alloc::string::String
 pub mod ratspeak_api::identity
+pub enum ratspeak_api::identity::BackupState
+pub ratspeak_api::identity::BackupState::Dismissed
+pub ratspeak_api::identity::BackupState::Saved
+pub ratspeak_api::identity::BackupState::Unsaved
 pub enum ratspeak_api::identity::HandoverCode
 pub ratspeak_api::identity::HandoverCode::Added
 pub ratspeak_api::identity::HandoverCode::Failed
@@ -2018,6 +2099,7 @@ pub ratspeak_api::identity::IdentityReset::restarting: bool
 pub struct ratspeak_api::identity::IdentityStatusSet
 pub ratspeak_api::identity::IdentityStatusSet::status: alloc::string::String
 pub struct ratspeak_api::identity::IdentitySummary
+pub ratspeak_api::identity::IdentitySummary::backup: core::option::Option<ratspeak_api::identity::BackupState>
 pub ratspeak_api::identity::IdentitySummary::has_mnemonic: bool
 pub ratspeak_api::identity::IdentitySummary::hw_serial: core::option::Option<u64>
 pub ratspeak_api::identity::IdentitySummary::is_hardware: bool
@@ -2172,6 +2254,12 @@ pub ratspeak_api::identity::SetDisplayName::args: ratspeak_api::identity::Displa
 impl ratspeak_api::Command for ratspeak_api::identity::SetDisplayName
 pub type ratspeak_api::identity::SetDisplayName::Reply = ratspeak_api::identity::DisplayNameSet
 pub const ratspeak_api::identity::SetDisplayName::NAME: &'static str
+pub struct ratspeak_api::identity::SetIdentityBackup
+pub ratspeak_api::identity::SetIdentityBackup::backup: ratspeak_api::identity::BackupState
+pub ratspeak_api::identity::SetIdentityBackup::hash: alloc::string::String
+impl ratspeak_api::Command for ratspeak_api::identity::SetIdentityBackup
+pub type ratspeak_api::identity::SetIdentityBackup::Reply = ratspeak_api::Ack
+pub const ratspeak_api::identity::SetIdentityBackup::NAME: &'static str
 pub struct ratspeak_api::identity::SetIdentityPasscode
 pub ratspeak_api::identity::SetIdentityPasscode::args: ratspeak_api::identity::SetPasscodeArgs
 impl ratspeak_api::Command for ratspeak_api::identity::SetIdentityPasscode
@@ -2202,7 +2290,9 @@ pub const ratspeak_api::identity::SwitchIdentity::NAME: &'static str
 pub struct ratspeak_api::identity::UnlockFailure
 pub ratspeak_api::identity::UnlockFailure::error: alloc::string::String
 pub ratspeak_api::identity::UnlockFailure::locked: bool
+pub ratspeak_api::identity::UnlockFailure::misses: core::option::Option<u32>
 pub ratspeak_api::identity::UnlockFailure::remaining: core::option::Option<u8>
+pub ratspeak_api::identity::UnlockFailure::wait_secs: core::option::Option<u64>
 pub struct ratspeak_api::identity::UnlockIdentity
 pub ratspeak_api::identity::UnlockIdentity::secret: ratspeak_api::Secret
 impl ratspeak_api::Command for ratspeak_api::identity::UnlockIdentity
@@ -2249,6 +2339,7 @@ pub ratspeak_api::interfaces::AddLoraArgs::bandwidth: core::option::Option<u64>
 pub ratspeak_api::interfaces::AddLoraArgs::coding_rate: core::option::Option<u8>
 pub ratspeak_api::interfaces::AddLoraArgs::custom_params: bool
 pub ratspeak_api::interfaces::AddLoraArgs::frequency: core::option::Option<u64>
+pub ratspeak_api::interfaces::AddLoraArgs::ifac: ratspeak_api::interfaces::InterfaceIfacFields
 pub ratspeak_api::interfaces::AddLoraArgs::mode: core::option::Option<alloc::string::String>
 pub ratspeak_api::interfaces::AddLoraArgs::name: alloc::string::String
 pub ratspeak_api::interfaces::AddLoraArgs::port: alloc::string::String
@@ -2780,6 +2871,13 @@ pub ratspeak_api::interfaces::TransportState::configured_enabled: bool
 pub ratspeak_api::interfaces::TransportState::enabled: bool
 pub ratspeak_api::interfaces::TransportState::mode: alloc::string::String
 pub ratspeak_api::interfaces::TransportState::suppressed: bool
+pub struct ratspeak_api::interfaces::UpdateAutoInterface
+pub ratspeak_api::interfaces::UpdateAutoInterface::name: alloc::string::String
+pub ratspeak_api::interfaces::UpdateAutoInterface::old_name: alloc::string::String
+pub ratspeak_api::interfaces::UpdateAutoInterface::options: ratspeak_api::interfaces::AutoInterfaceOptions
+impl ratspeak_api::Command for ratspeak_api::interfaces::UpdateAutoInterface
+pub type ratspeak_api::interfaces::UpdateAutoInterface::Reply = ratspeak_api::interfaces::InterfaceQueued
+pub const ratspeak_api::interfaces::UpdateAutoInterface::NAME: &'static str
 pub struct ratspeak_api::interfaces::UpdateBackboneConnection
 pub ratspeak_api::interfaces::UpdateBackboneConnection::args: ratspeak_api::interfaces::UpdateBackboneConnectionArgs
 impl ratspeak_api::Command for ratspeak_api::interfaces::UpdateBackboneConnection
@@ -2816,6 +2914,7 @@ pub ratspeak_api::interfaces::UpdateLoraArgs::bandwidth: core::option::Option<u6
 pub ratspeak_api::interfaces::UpdateLoraArgs::coding_rate: core::option::Option<u8>
 pub ratspeak_api::interfaces::UpdateLoraArgs::custom_params: bool
 pub ratspeak_api::interfaces::UpdateLoraArgs::frequency: core::option::Option<u64>
+pub ratspeak_api::interfaces::UpdateLoraArgs::ifac: ratspeak_api::interfaces::InterfaceIfacFields
 pub ratspeak_api::interfaces::UpdateLoraArgs::mode: core::option::Option<alloc::string::String>
 pub ratspeak_api::interfaces::UpdateLoraArgs::name: alloc::string::String
 pub ratspeak_api::interfaces::UpdateLoraArgs::old_name: alloc::string::String
@@ -4158,6 +4257,10 @@ pub struct ratspeak_api::settings::GetAppSettings
 impl ratspeak_api::Command for ratspeak_api::settings::GetAppSettings
 pub type ratspeak_api::settings::GetAppSettings::Reply = ratspeak_api::settings::AppSettings
 pub const ratspeak_api::settings::GetAppSettings::NAME: &'static str
+pub struct ratspeak_api::settings::GetKeySync
+impl ratspeak_api::Command for ratspeak_api::settings::GetKeySync
+pub type ratspeak_api::settings::GetKeySync::Reply = ratspeak_api::settings::KeySync
+pub const ratspeak_api::settings::GetKeySync::NAME: &'static str
 pub struct ratspeak_api::settings::GetNotificationSettings
 impl ratspeak_api::Command for ratspeak_api::settings::GetNotificationSettings
 pub type ratspeak_api::settings::GetNotificationSettings::Reply = ratspeak_api::settings::NotificationSettings
@@ -4176,6 +4279,8 @@ impl core::convert::From<&ratspeak_api::settings::IncomingLimit> for ratspeak_ap
 pub fn ratspeak_api::settings::AppSettingsPatch::from(&ratspeak_api::settings::IncomingLimit) -> Self
 pub struct ratspeak_api::settings::KeepTrying
 pub ratspeak_api::settings::KeepTrying::lxmf_keep_trying: bool
+pub struct ratspeak_api::settings::KeySync
+pub ratspeak_api::settings::KeySync::enabled: core::option::Option<bool>
 pub struct ratspeak_api::settings::LockTimeout
 pub ratspeak_api::settings::LockTimeout::hardware_session_timeout: u64
 pub struct ratspeak_api::settings::NotificationSettings
@@ -4267,6 +4372,11 @@ pub ratspeak_api::settings::SetKeepTrying::enabled: bool
 impl ratspeak_api::Command for ratspeak_api::settings::SetKeepTrying
 pub type ratspeak_api::settings::SetKeepTrying::Reply = ratspeak_api::settings::KeepTrying
 pub const ratspeak_api::settings::SetKeepTrying::NAME: &'static str
+pub struct ratspeak_api::settings::SetKeySync
+pub ratspeak_api::settings::SetKeySync::enabled: bool
+impl ratspeak_api::Command for ratspeak_api::settings::SetKeySync
+pub type ratspeak_api::settings::SetKeySync::Reply = ratspeak_api::settings::KeySync
+pub const ratspeak_api::settings::SetKeySync::NAME: &'static str
 pub struct ratspeak_api::settings::SetNotificationPreview
 pub ratspeak_api::settings::SetNotificationPreview::preview: ratspeak_api::settings::NotificationPreview
 impl ratspeak_api::Command for ratspeak_api::settings::SetNotificationPreview
@@ -5014,6 +5124,39 @@ pub const ratspeak_api::activity::StartActivity::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::activity::StopActivity
 pub type ratspeak_api::activity::StopActivity::Reply = ratspeak_api::activity::ActivityStatus
 pub const ratspeak_api::activity::StopActivity::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::AddAppLockKey
+pub type ratspeak_api::app_lock::AddAppLockKey::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::AddAppLockKey::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::AppInUse
+pub type ratspeak_api::app_lock::AppInUse::Reply = ratspeak_api::Ack
+pub const ratspeak_api::app_lock::AppInUse::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::AppLockChallenge
+pub type ratspeak_api::app_lock::AppLockChallenge::Reply = ratspeak_api::app_lock::LockChallenge
+pub const ratspeak_api::app_lock::AppLockChallenge::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::GetAppLock
+pub type ratspeak_api::app_lock::GetAppLock::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::GetAppLock::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::LockApp
+pub type ratspeak_api::app_lock::LockApp::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::LockApp::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::RecoverAppLock
+pub type ratspeak_api::app_lock::RecoverAppLock::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::RecoverAppLock::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::RemoveAppPasscode
+pub type ratspeak_api::app_lock::RemoveAppPasscode::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::RemoveAppPasscode::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::SetAppLockBiometrics
+pub type ratspeak_api::app_lock::SetAppLockBiometrics::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::SetAppLockBiometrics::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::SetAppLockMinutes
+pub type ratspeak_api::app_lock::SetAppLockMinutes::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::SetAppLockMinutes::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::SetAppPasscode
+pub type ratspeak_api::app_lock::SetAppPasscode::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::SetAppPasscode::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::app_lock::UnlockApp
+pub type ratspeak_api::app_lock::UnlockApp::Reply = ratspeak_api::app_lock::AppLock
+pub const ratspeak_api::app_lock::UnlockApp::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::bridge::AnswerBridgePairing
 pub type ratspeak_api::bridge::AnswerBridgePairing::Reply = ratspeak_api::bridge::BridgeStatus
 pub const ratspeak_api::bridge::AnswerBridgePairing::NAME: &'static str
@@ -5287,6 +5430,9 @@ pub const ratspeak_api::identity::RevealIdentityMnemonic::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::identity::SetDisplayName
 pub type ratspeak_api::identity::SetDisplayName::Reply = ratspeak_api::identity::DisplayNameSet
 pub const ratspeak_api::identity::SetDisplayName::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::identity::SetIdentityBackup
+pub type ratspeak_api::identity::SetIdentityBackup::Reply = ratspeak_api::Ack
+pub const ratspeak_api::identity::SetIdentityBackup::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::identity::SetIdentityPasscode
 pub type ratspeak_api::identity::SetIdentityPasscode::Reply = ratspeak_api::Ack
 pub const ratspeak_api::identity::SetIdentityPasscode::NAME: &'static str
@@ -5431,6 +5577,9 @@ pub const ratspeak_api::interfaces::SubmitBleRNodePasskey::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::interfaces::SubmitBleRNodePin
 pub type ratspeak_api::interfaces::SubmitBleRNodePin::Reply = ratspeak_api::interfaces::PasskeySubmitted
 pub const ratspeak_api::interfaces::SubmitBleRNodePin::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::interfaces::UpdateAutoInterface
+pub type ratspeak_api::interfaces::UpdateAutoInterface::Reply = ratspeak_api::interfaces::InterfaceQueued
+pub const ratspeak_api::interfaces::UpdateAutoInterface::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::interfaces::UpdateBackboneConnection
 pub type ratspeak_api::interfaces::UpdateBackboneConnection::Reply = ratspeak_api::interfaces::InterfaceQueued
 pub const ratspeak_api::interfaces::UpdateBackboneConnection::NAME: &'static str
@@ -5680,6 +5829,9 @@ pub const ratspeak_api::settings::ClearTrustedLinkHosts::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::settings::GetAppSettings
 pub type ratspeak_api::settings::GetAppSettings::Reply = ratspeak_api::settings::AppSettings
 pub const ratspeak_api::settings::GetAppSettings::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::settings::GetKeySync
+pub type ratspeak_api::settings::GetKeySync::Reply = ratspeak_api::settings::KeySync
+pub const ratspeak_api::settings::GetKeySync::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::settings::GetNotificationSettings
 pub type ratspeak_api::settings::GetNotificationSettings::Reply = ratspeak_api::settings::NotificationSettings
 pub const ratspeak_api::settings::GetNotificationSettings::NAME: &'static str
@@ -5731,6 +5883,9 @@ pub const ratspeak_api::settings::SetIncomingLimit::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::settings::SetKeepTrying
 pub type ratspeak_api::settings::SetKeepTrying::Reply = ratspeak_api::settings::KeepTrying
 pub const ratspeak_api::settings::SetKeepTrying::NAME: &'static str
+impl ratspeak_api::Command for ratspeak_api::settings::SetKeySync
+pub type ratspeak_api::settings::SetKeySync::Reply = ratspeak_api::settings::KeySync
+pub const ratspeak_api::settings::SetKeySync::NAME: &'static str
 impl ratspeak_api::Command for ratspeak_api::settings::SetNotificationPreview
 pub type ratspeak_api::settings::SetNotificationPreview::Reply = ratspeak_api::settings::NotificationSettings
 pub const ratspeak_api::settings::SetNotificationPreview::NAME: &'static str
@@ -5956,6 +6111,9 @@ pub const ratspeak_api::events::AnnounceStamp::NAME: &'static str
 impl ratspeak_api::Event for ratspeak_api::events::AnnouncesCleared
 pub type ratspeak_api::events::AnnouncesCleared::Payload = ratspeak_api::network::AnnouncesCleared
 pub const ratspeak_api::events::AnnouncesCleared::NAME: &'static str
+impl ratspeak_api::Event for ratspeak_api::events::AppLockChanged
+pub type ratspeak_api::events::AppLockChanged::Payload = ratspeak_api::app_lock::AppLockChanged
+pub const ratspeak_api::events::AppLockChanged::NAME: &'static str
 impl ratspeak_api::Event for ratspeak_api::events::AppRoute
 pub type ratspeak_api::events::AppRoute::Payload = ratspeak_api::system::AppRoute
 pub const ratspeak_api::events::AppRoute::NAME: &'static str
