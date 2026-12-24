@@ -96,7 +96,9 @@ pub const CHANNEL_HUB_EVIDENCE_EXCERPT_BYTES: usize = 256;
 pub const CHANNEL_HUB_ADMIN_MODEL_VERSION: u16 = 1;
 const HUB_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// For an identity without a display name.
 pub const DEFAULT_HUB_NAME: &str = "Ratspeak hub";
+pub const MAX_HUB_NAME_CHARS: usize = 64;
 pub const DEFAULT_ANNOUNCE_INTERVAL_SECS: u64 = 15 * 60;
 pub const DEFAULT_PING_INTERVAL_SECS: u64 = 55;
 pub const DEFAULT_PING_TIMEOUT_SECS: u64 = 120;
@@ -158,15 +160,32 @@ pub fn default_hub_settings() -> ChannelHubSettings {
     }
 }
 
+/// The active identity's hub name until its operator picks one. Never stored:
+/// hub settings are the profile's, so another identity's hub would carry it.
+fn default_hub_name(pool: &db::DbPool) -> Result<String, String> {
+    const SUFFIX: &str = "'s Hub";
+    let name = db::get_active_identity(pool)?
+        .map(|identity| identity.display_name)
+        .unwrap_or_default();
+    let name: String = name
+        .trim()
+        .chars()
+        .take(MAX_HUB_NAME_CHARS - SUFFIX.len())
+        .collect();
+    Ok(if name.is_empty() {
+        DEFAULT_HUB_NAME.to_string()
+    } else {
+        format!("{}{SUFFIX}", name.trim_end())
+    })
+}
+
 pub fn load_hub_settings(pool: &db::DbPool) -> Result<ChannelHubSettings, String> {
     let values = db::get_settings(pool, &CHANNEL_HUB_SETTING_KEYS)?;
     let defaults = default_hub_settings();
-    let hub_name = values
-        .get("channel_hub_name")
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-        .unwrap_or(&defaults.hub_name)
-        .to_string();
+    let hub_name = match values.get("channel_hub_name").map(|value| value.trim()) {
+        Some(name) if !name.is_empty() => name.to_string(),
+        _ => default_hub_name(pool)?,
+    };
     let announce_interval_secs = values
         .get("channel_hub_announce_interval")
         .and_then(|value| value.parse::<u64>().ok())
@@ -191,13 +210,21 @@ pub fn load_hub_settings(pool: &db::DbPool) -> Result<ChannelHubSettings, String
     })
 }
 
-pub fn hub_setting_rows(settings: &ChannelHubSettings) -> Vec<(String, String)> {
-    vec![
+pub fn hub_setting_rows(
+    pool: &db::DbPool,
+    settings: &ChannelHubSettings,
+) -> Result<Vec<(String, String)>, String> {
+    let chosen_name = if settings.hub_name == default_hub_name(pool)? {
+        String::new()
+    } else {
+        settings.hub_name.clone()
+    };
+    Ok(vec![
         (
             "channel_hub_enabled".to_string(),
             bool_setting(settings.enabled),
         ),
-        ("channel_hub_name".to_string(), settings.hub_name.clone()),
+        ("channel_hub_name".to_string(), chosen_name),
         (
             "channel_hub_greeting".to_string(),
             settings.greeting.clone(),
@@ -210,7 +237,7 @@ pub fn hub_setting_rows(settings: &ChannelHubSettings) -> Vec<(String, String)> 
             "channel_hub_recent_activity_retention".to_string(),
             settings.recent_activity_retention_secs.to_string(),
         ),
-    ]
+    ])
 }
 
 impl From<&ChannelHubSettings> for ChannelHubConfig {
@@ -6853,7 +6880,7 @@ mod tests {
             announce_interval_secs: 43_200,
             recent_activity_retention_secs: 21_600,
         };
-        db::try_set_settings(&pool, &hub_setting_rows(&configured)).unwrap();
+        db::try_set_settings(&pool, &hub_setting_rows(&pool, &configured).unwrap()).unwrap();
         assert_eq!(load_hub_settings(&pool).unwrap(), configured);
     }
 
@@ -6926,6 +6953,45 @@ mod tests {
 
         let _ = std::fs::remove_file(path);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_unnamed_hub_takes_the_active_identitys_name() {
+        let pool = settings_pool();
+        let named = |hash: &str, name: &str| {
+            let conn = pool.get().unwrap();
+            conn.execute("UPDATE identities SET is_active = 0", [])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO identities (hash, display_name, created_at, is_active) VALUES (?1, ?2, 0, 1)",
+                [hash, name],
+            )
+            .unwrap();
+        };
+        let save = |settings: &ChannelHubSettings| {
+            db::try_set_settings(&pool, &hub_setting_rows(&pool, settings).unwrap()).unwrap();
+        };
+        named("aa", "Alice");
+        let mut settings = load_hub_settings(&pool).unwrap();
+        assert_eq!(settings.hub_name, "Alice's Hub");
+
+        settings.enabled = true;
+        save(&settings);
+        named("bb", "Birch");
+        let mut settings = load_hub_settings(&pool).unwrap();
+        assert!(settings.enabled);
+        assert_eq!(settings.hub_name, "Birch's Hub", "Alice's name stays hers");
+
+        settings.hub_name = "Mountain relay".to_string();
+        save(&settings);
+        named("cc", &"é".repeat(MAX_HUB_NAME_CHARS));
+        let mut settings = load_hub_settings(&pool).unwrap();
+        assert_eq!(settings.hub_name, "Mountain relay");
+        settings.hub_name.clear();
+        save(&settings);
+        let long = load_hub_settings(&pool).unwrap().hub_name;
+        assert_eq!(long.chars().count(), MAX_HUB_NAME_CHARS);
+        assert!(long.ends_with("'s Hub"));
     }
 
     #[test]

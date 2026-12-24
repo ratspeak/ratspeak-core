@@ -1223,13 +1223,14 @@ pub const ratspeak_runtime::channel_hub::DEFAULT_HUB_NAME: &str
 pub const ratspeak_runtime::channel_hub::DEFAULT_PING_INTERVAL_SECS: u64
 pub const ratspeak_runtime::channel_hub::DEFAULT_PING_TIMEOUT_SECS: u64
 pub const ratspeak_runtime::channel_hub::DEFAULT_REJOIN_GRACE_SECS: u64
+pub const ratspeak_runtime::channel_hub::MAX_HUB_NAME_CHARS: usize
 pub fn ratspeak_runtime::channel_hub::channel_hosting_enabled(&ratspeak_db::db::DbPool) -> bool
 pub const fn ratspeak_runtime::channel_hub::channel_hub_hosting_supported() -> bool
 pub fn ratspeak_runtime::channel_hub::default_hub_settings() -> ratspeak_api::channel_hub::ChannelHubSettings
 pub fn ratspeak_runtime::channel_hub::existing_hub_destination_hash(&std::path::Path) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
 pub fn ratspeak_runtime::channel_hub::hub_announce_app_data(&str) -> alloc::vec::Vec<u8>
 pub fn ratspeak_runtime::channel_hub::hub_identity_path(&std::path::Path, &str) -> std::path::PathBuf
-pub fn ratspeak_runtime::channel_hub::hub_setting_rows(&ratspeak_api::channel_hub::ChannelHubSettings) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn ratspeak_runtime::channel_hub::hub_setting_rows(&ratspeak_db::db::DbPool, &ratspeak_api::channel_hub::ChannelHubSettings) -> core::result::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>, alloc::string::String>
 pub fn ratspeak_runtime::channel_hub::load_hub_settings(&ratspeak_db::db::DbPool) -> core::result::Result<ratspeak_api::channel_hub::ChannelHubSettings, alloc::string::String>
 pub fn ratspeak_runtime::channel_hub::load_or_create_hub_identity(&std::path::Path) -> core::result::Result<rns_identity::identity::Identity, alloc::string::String>
 pub fn ratspeak_runtime::channel_hub::stopped_hub_snapshot() -> ratspeak_api::channel_hub::ChannelHubSnapshot

@@ -69,8 +69,8 @@
       "tier": "application-internal",
       "compatibility": "reviewed-snapshot",
       "snapshot": "api/snapshots/ratspeak-runtime.txt",
-      "itemCount": 3057,
-      "sha256": "274a077ef7e4c82ba6ef6514d7911c5c95f8325806d53ae33949fbab58fcbf7a"
+      "itemCount": 3058,
+      "sha256": "8d0a51f340f4345a7f978fd224d34214b6d17efc6879d0d232e9a13d7d5458e9"
     },
     {
       "name": "ratspeak-diagnostics",

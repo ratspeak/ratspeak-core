@@ -14,8 +14,8 @@ use ratspeak_runtime::channel_hub::{
     CHANNEL_HOSTING_ENABLED_KEY, CHANNEL_HOSTING_PREFERENCE_VERSION,
     CHANNEL_HOSTING_PREFERENCE_VERSION_KEY, ChannelHubAdminKeyChange, ChannelHubAdminMutation,
     ChannelHubAdminSecret, ChannelHubAdminSnapshot, ChannelHubConfig, ChannelHubSettings,
-    ChannelHubSnapshot, HubStore, channel_hosting_enabled, channel_hub_hosting_supported,
-    hub_setting_rows, load_hub_settings, stopped_hub_snapshot,
+    ChannelHubSnapshot, HubStore, MAX_HUB_NAME_CHARS, channel_hosting_enabled,
+    channel_hub_hosting_supported, hub_setting_rows, load_hub_settings, stopped_hub_snapshot,
     valid_channel_hub_announce_interval_secs, valid_evidence_retention_secs,
 };
 
@@ -23,7 +23,6 @@ use crate::error::{AppError, AppResult};
 use crate::helpers::sanitize_text;
 use crate::state::AppState;
 
-const MAX_HUB_NAME_CHARS: usize = 64;
 const MAX_GREETING_CHARS: usize = 512;
 
 async fn current_snapshot(state: &State<'_, Arc<AppState>>) -> ChannelHubSnapshot {
@@ -80,9 +79,9 @@ async fn persist_settings(
     settings: &ChannelHubSettings,
 ) -> AppResult<()> {
     let pool = state.db.clone();
-    let values = hub_setting_rows(settings);
+    let settings = settings.clone();
     crate::db::spawn_db(pool, move |pool| {
-        crate::db::try_set_settings(&pool, &values)
+        crate::db::try_set_settings(&pool, &hub_setting_rows(&pool, &settings)?)
     })
     .await
     .map_err(|_| AppError::internal("channel hub settings task panicked"))?
@@ -377,21 +376,22 @@ pub async fn set_channel_hosting_enabled(
         settings.enabled = false;
     }
 
-    let mut values = if enabled {
-        Vec::new()
-    } else {
-        hub_setting_rows(&settings)
-    };
-    values.push((
-        CHANNEL_HOSTING_ENABLED_KEY.to_string(),
-        if enabled { "1" } else { "0" }.to_string(),
-    ));
-    values.push((
-        CHANNEL_HOSTING_PREFERENCE_VERSION_KEY.to_string(),
-        CHANNEL_HOSTING_PREFERENCE_VERSION.to_string(),
-    ));
+    let saved = settings.clone();
     let pool = state.db.clone();
     crate::db::spawn_db(pool, move |pool| {
+        let mut values = if enabled {
+            Vec::new()
+        } else {
+            hub_setting_rows(&pool, &saved)?
+        };
+        values.push((
+            CHANNEL_HOSTING_ENABLED_KEY.to_string(),
+            if enabled { "1" } else { "0" }.to_string(),
+        ));
+        values.push((
+            CHANNEL_HOSTING_PREFERENCE_VERSION_KEY.to_string(),
+            CHANNEL_HOSTING_PREFERENCE_VERSION.to_string(),
+        ));
         crate::db::try_set_settings(&pool, &values)
     })
     .await
