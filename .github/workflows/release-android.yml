@@ -245,7 +245,9 @@ jobs:
             -PratspeakAbiSplits=true \
             :network-client:testDebugUnitTest :network-host:testDebugUnitTest \
             :network-client:lintRelease :network-host:lintRelease :network-ui:lintRelease :network-app:lintRelease \
-            :network-app:assembleRelease :network-app:bundleRelease
+            :network-app:assembleRelease
+          # On its own: with resource shrinking, a bundle can't be built alongside split APKs.
+          ./android/gradlew -p android --no-daemon --warning-mode all :network-app:bundleRelease
 
       - name: Validate the final APKs and bundle
         shell: bash
