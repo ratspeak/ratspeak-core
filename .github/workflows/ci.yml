@@ -202,19 +202,19 @@ jobs:
         run: bash dashboard/build-css.sh
         working-directory: Ratspeak
       - name: Test Rust workspace
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
         working-directory: Ratspeak
         env:
           RATSPEAK_CRASH_ROUNDS: ${{ inputs.crash_rounds || '3' }}
       - name: Test shared app shell
-        run: cargo test --manifest-path crates/ratspeak-shell/Cargo.toml --locked
+        run: cargo test --manifest-path crates/ratspeak-shell/Cargo.toml --locked --no-fail-fast
         working-directory: Ratspeak
       - name: Stage the host sidecars the Tauri shell bundles
         shell: bash
         run: bash src-tauri/scripts/build-host-sidecar.sh --debug
         working-directory: Ratspeak
       - name: Test network app shell
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --no-fail-fast
         working-directory: Ratspeak
       - name: Test dashboard behavior
         run: |
@@ -481,17 +481,17 @@ jobs:
         run: bash dashboard/build-css.sh
         working-directory: Ratspeak
       - name: Test Rust workspace
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
         working-directory: Ratspeak
       - name: Test shared app shell
-        run: cargo test --manifest-path crates/ratspeak-shell/Cargo.toml --locked
+        run: cargo test --manifest-path crates/ratspeak-shell/Cargo.toml --locked --no-fail-fast
         working-directory: Ratspeak
       - name: Stage the host sidecars the Tauri shell bundles
         shell: bash
         run: bash src-tauri/scripts/build-host-sidecar.sh --debug
         working-directory: Ratspeak
       - name: Test network app shell
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --no-fail-fast
         working-directory: Ratspeak
       - name: Test native storage namespace lifecycle
         run: cargo test -p ratspeak-runtime --lib --all-features --locked storage_namespace_
