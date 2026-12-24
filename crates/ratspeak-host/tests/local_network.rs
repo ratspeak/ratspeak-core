@@ -77,7 +77,7 @@ async fn local_network_starting_is_never_reported_as_a_failure() {
     call(
         &network,
         "enable_auto_interface",
-        json!({ "options": options }),
+        json!({ "options": options.clone() }),
     )
     .await;
     up_without_trouble(&messenger, "turned on").await;
@@ -94,4 +94,30 @@ async fn local_network_starting_is_never_reported_as_a_failure() {
     }
     call(&messenger, "resume_interface", args).await;
     up_without_trouble(&messenger, "resumed").await;
+
+    // New options keep a passphrase set by hand.
+    let file = std::fs::read_dir(root.path().join(".ratspeak/identities"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("reticulum/config"))
+        .find(|file| file.exists())
+        .expect("the identity's own config");
+    let by_hand = std::fs::read_to_string(&file).unwrap().replace(
+        "type = AutoInterface\n",
+        "type = AutoInterface\n    passphrase = orchard\n",
+    );
+    std::fs::write(&file, by_hand).unwrap();
+    let mut changed = options.clone();
+    changed["configured_bitrate"] = json!(5_000_000);
+    call(
+        &network,
+        "update_auto_interface",
+        json!({ "oldName": "Local Network", "name": "Home", "options": changed }),
+    )
+    .await;
+    up_without_trouble(&network, "changed").await;
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("[[Home]]") && !saved.contains("[[Local Network]]"));
+    assert!(
+        saved.contains("passphrase = orchard") && saved.contains("configured_bitrate = 5000000")
+    );
 }

@@ -3002,14 +3002,9 @@ function _localSubmit(ctx) {
         dlg.close();
         return;
     }
-    // There is no in-place update: the interface is replaced, under the runtime's Local Network lock.
     var submitBtn = _netdlgPrimary(dlg);
     _netdlgBusy(submitBtn, 'Saving…');
-    RS.invoke('disable_auto_interface', { name: ctx.cur.name }).then(function() {
-        // Removed now: a retry only turns it back on.
-        ctx.cur = null;
-        return RS.invoke('enable_auto_interface', { name: form.name, options: options });
-    }).then(function() {
+    RS.invoke('update_auto_interface', { oldName: ctx.cur.name, name: form.name, options: options }).then(function() {
         if (dlg.isOpen()) dlg.close();
         showToast('Local Network updated', 'toast-success', 3000);
     }).catch(function(err) {

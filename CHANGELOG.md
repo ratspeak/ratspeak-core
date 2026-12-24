@@ -19,7 +19,7 @@ changes that materially affect how an artifact is reproduced.
 
 - Ratspeak Core on iPhone handles busier networks, with hundreds of connections and thousands of destinations.
 - Unlocking on iPhone works no matter how busy the network is.
-- Radios and Local Network keep a network name and passphrase from the config file when you pause and resume them.
+- Radios and Local Network keep a network name and passphrase from the config file when you pause, resume, or edit them.
 - Photos and files attach right away after Ratspeak restarts.
 - Agreeing to the policies takes one checkbox, and what you agreed to in Ratspeak isn’t asked again.
 - On phones, the “Tap and hold to announce” tip no longer floats over the app.

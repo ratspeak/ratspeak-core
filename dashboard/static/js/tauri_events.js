@@ -156,6 +156,7 @@ RS.listen('node_operation_status', function(data) {
         'update_lora': 'Updating LoRa on',
         'remove_lora': 'Removing LoRa from',
         'enable_auto': 'Enabling Local Network on',
+        'update_auto': 'Updating Local Network on',
         'disable_auto': 'Disabling Local Network on',
         'add_tcp': 'Connecting',
         'update_tcp': 'Updating',

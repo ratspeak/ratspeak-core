@@ -5439,8 +5439,8 @@ async fn finish_interface_replace(
     config_dir: PathBuf,
     operation: &'static str,
     old_config_content: String,
-    old_runtime: EditableInterfaceConfig,
-    new_runtime: EditableInterfaceConfig,
+    old_runtime: ResumableInterfaceConfig,
+    new_runtime: ResumableInterfaceConfig,
 ) {
     let _ownership = state.auto_interface_lock.lock().await;
     if !state.is_current_activity_origin_fence(activity_fence)
@@ -5466,19 +5466,15 @@ async fn finish_interface_replace(
     }
     teardown_live_interface_by_name(&state, &old_name, old_runtime.rnode_port(), None).await;
 
-    if operation == "update_lora" && matches!(&new_runtime, EditableInterfaceConfig::RNode { .. }) {
-        state.suppress_next_interface_reannounce(new_runtime.name());
-    }
-
-    match spawn_editable_interface(&state, activity_fence, &new_runtime, None).await {
+    match spawn_resumable_interface(&state, activity_fence, &new_runtime, None).await {
         Ok(outcome) => {
             emit_op_status_broadcast(&state, operation, "hub", &outcome.status, true, None);
             record_interface_activity(
                 &state,
                 activity_fence,
-                editable_interface_class(&new_runtime),
+                resumable_interface_class(&new_runtime),
                 InterfaceTransition::Configured,
-                editable_interface_tcp_endpoint(&new_runtime),
+                resumable_interface_tcp_endpoint(&new_runtime),
             );
         }
         Err(e) => {
@@ -5486,7 +5482,7 @@ async fn finish_interface_replace(
                 crate::rns_config::write_config(&config_dir, &old_config_content)
             });
             let (rollback, activity_rollback) = if restored {
-                match spawn_editable_interface(&state, activity_fence, &old_runtime, None).await {
+                match spawn_resumable_interface(&state, activity_fence, &old_runtime, None).await {
                     Ok(outcome) => (
                         format!(" Rolled back: {}.", outcome.status),
                         InterfaceRollback::ConfigRestored,
@@ -5513,12 +5509,12 @@ async fn finish_interface_replace(
             record_interface_activity(
                 &state,
                 activity_fence,
-                editable_interface_class(&new_runtime),
+                resumable_interface_class(&new_runtime),
                 InterfaceTransition::Failed {
                     reason: InterfaceFailureReason::Update,
                     rollback: Some(activity_rollback),
                 },
-                editable_interface_tcp_endpoint(&new_runtime),
+                resumable_interface_tcp_endpoint(&new_runtime),
             );
         }
     }
@@ -8057,6 +8053,46 @@ pub async fn remove_lora_interface(
     Ok(queued())
 }
 
+fn validate_auto_options(opts: &AutoInterfaceOptions) -> AppResult<()> {
+    use std::str::FromStr;
+
+    if let Some(scope) = opts.discovery_scope.as_deref() {
+        rns_interface::auto::DiscoveryScope::from_str(scope)
+            .map_err(|e| AppError::bad_request(format!("Invalid discovery_scope: {e}")))?;
+    }
+    if let Some(t) = opts.multicast_address_type.as_deref() {
+        rns_interface::auto::McastAddrType::from_str(t)
+            .map_err(|e| AppError::bad_request(format!("Invalid multicast_address_type: {e}")))?;
+    }
+    if let Some(g) = opts.group_id.as_deref() {
+        if g.is_empty() || g.len() > 63 {
+            return Err(AppError::bad_request("group_id must be 1-63 characters"));
+        }
+        if !g
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(AppError::bad_request(
+                "group_id may contain only [A-Za-z0-9_-]",
+            ));
+        }
+    }
+    if matches!(opts.discovery_port, Some(0)) || matches!(opts.data_port, Some(0)) {
+        return Err(AppError::bad_request(
+            "discovery_port and data_port must be 1-65535",
+        ));
+    }
+    if matches!(
+        (opts.discovery_port, opts.data_port),
+        (Some(discovery), Some(data)) if discovery == data
+    ) {
+        return Err(AppError::bad_request(
+            "discovery_port and data_port must differ",
+        ));
+    }
+    Ok(())
+}
+
 #[ratspeak_host_macros::command(contract = ratspeak_api::interfaces::EnableAutoInterface)]
 pub async fn enable_auto_interface(
     state: State<'_, Arc<AppState>>,
@@ -8121,40 +8157,7 @@ pub async fn enable_auto_interface(
     }
 
     // Validate before writing config to avoid half-written entries.
-    if let Some(scope) = opts.discovery_scope.as_deref() {
-        rns_interface::auto::DiscoveryScope::from_str(scope)
-            .map_err(|e| AppError::bad_request(format!("Invalid discovery_scope: {e}")))?;
-    }
-    if let Some(t) = opts.multicast_address_type.as_deref() {
-        rns_interface::auto::McastAddrType::from_str(t)
-            .map_err(|e| AppError::bad_request(format!("Invalid multicast_address_type: {e}")))?;
-    }
-    if let Some(g) = opts.group_id.as_deref() {
-        if g.is_empty() || g.len() > 63 {
-            return Err(AppError::bad_request("group_id must be 1-63 characters"));
-        }
-        if !g
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            return Err(AppError::bad_request(
-                "group_id may contain only [A-Za-z0-9_-]",
-            ));
-        }
-    }
-    if matches!(opts.discovery_port, Some(0)) || matches!(opts.data_port, Some(0)) {
-        return Err(AppError::bad_request(
-            "discovery_port and data_port must be 1-65535",
-        ));
-    }
-    if matches!(
-        (opts.discovery_port, opts.data_port),
-        (Some(discovery), Some(data)) if discovery == data
-    ) {
-        return Err(AppError::bad_request(
-            "discovery_port and data_port must differ",
-        ));
-    }
+    validate_auto_options(&opts)?;
 
     let starting = state_arc.begin_interface_start(&name);
     if !with_rns_config_lock(&state_arc, || {
@@ -8439,6 +8442,76 @@ pub async fn disable_auto_interface(
         emit_hub_interfaces(&st, ifaces);
     });
     Ok(queued())
+}
+
+#[ratspeak_host_macros::command(contract = ratspeak_api::interfaces::UpdateAutoInterface)]
+pub async fn update_auto_interface(
+    state: State<'_, Arc<AppState>>,
+    old_name: String,
+    name: String,
+    options: AutoInterfaceOptions,
+) -> AppResult<InterfaceQueued> {
+    state
+        .profile()
+        .require(Feature::LocalNetwork)
+        .map_err(AppError::bad_request)?;
+    let generation = state.current_identity_session_generation();
+    let auto_guard = state.auto_interface_lock.clone().lock_owned().await;
+    if state.current_identity_session_generation() != generation {
+        return Err(AppError::bad_request(
+            "The identity changed; review its Local Network settings and try again.",
+        ));
+    }
+    ratspeak_runtime::network_ownership::require_local_interfaces(&state)
+        .map_err(AppError::bad_request)?;
+    let state_arc: Arc<AppState> = Arc::clone(&state);
+    let activity_fence = state_arc.activity_request_fence();
+    let old_name = sanitize_text(&old_name, 64);
+    let name = sanitize_text(&name, 64);
+    validate_auto_options(&options)?;
+    let config_dir = active_rns_config_dir(&state_arc);
+
+    let (old_config_content, old_runtime, new_runtime) = with_rns_config_lock(&state_arc, || {
+        let runtime = |name: &str| {
+            let entry = find_config_interface(&config_dir, "auto", name)
+                .ok_or_else(|| AppError::bad_request("Interface not found"))?;
+            resumable_config_from_entry("auto", &entry).ok_or_else(|| {
+                AppError::bad_request(
+                    "Correct this connection's settings in the config file first.",
+                )
+            })
+        };
+        let old_runtime = runtime(&old_name)?;
+        if name != old_name && find_config_interface_with_group(&config_dir, None, &name).is_some()
+        {
+            return Err(AppError::bad_request(
+                "Another connection already has this name.",
+            ));
+        }
+        let old_config_content = crate::rns_config::read_config(&config_dir).unwrap_or_default();
+        if !crate::rns_config::update_auto_interface(&config_dir, &old_name, &name, &options) {
+            return Err(AppError::internal("Config write error"));
+        }
+        Ok((old_config_content, old_runtime, runtime(&name)?))
+    })?;
+    if name != old_name {
+        forget_interface_lifecycle(&state_arc, std::slice::from_ref(&old_name));
+    }
+    emit_hub_interfaces(
+        &state_arc,
+        crate::rns_config::get_all_interfaces(&config_dir),
+    );
+    drop(auto_guard);
+    tokio::spawn(finish_interface_replace(
+        Arc::clone(&state_arc),
+        activity_fence,
+        config_dir,
+        "update_auto",
+        old_config_content,
+        old_runtime,
+        new_runtime,
+    ));
+    Ok(queued_as(name))
 }
 
 fn auto_startup_error_message(error: &str, data_port: u16) -> String {
@@ -8884,8 +8957,8 @@ pub async fn update_tcp_connection(
         config_dir.clone(),
         "update_tcp",
         old_config_content,
-        old_runtime,
-        new_runtime,
+        ResumableInterfaceConfig::Editable(old_runtime),
+        ResumableInterfaceConfig::Editable(new_runtime),
     ));
     Ok(queued_as(name))
 }
@@ -9205,8 +9278,8 @@ pub async fn update_tcp_server(
         config_dir.clone(),
         "update_server",
         old_config_content,
-        old_runtime,
-        new_runtime,
+        ResumableInterfaceConfig::Editable(old_runtime),
+        ResumableInterfaceConfig::Editable(new_runtime),
     ));
     Ok(queued_as(name))
 }
@@ -9548,8 +9621,8 @@ pub async fn update_backbone_connection(
         config_dir.clone(),
         "update_backbone",
         old_config_content,
-        old_runtime,
-        new_runtime,
+        ResumableInterfaceConfig::Editable(old_runtime),
+        ResumableInterfaceConfig::Editable(new_runtime),
     ));
     Ok(queued_as(name))
 }
@@ -9896,8 +9969,8 @@ pub async fn update_backbone_server(
         config_dir.clone(),
         "update_backbone_server",
         old_config_content,
-        old_runtime,
-        new_runtime,
+        ResumableInterfaceConfig::Editable(old_runtime),
+        ResumableInterfaceConfig::Editable(new_runtime),
     ));
     Ok(queued_as(name))
 }

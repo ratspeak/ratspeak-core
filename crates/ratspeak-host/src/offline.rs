@@ -322,6 +322,7 @@ pub const NETWORK: &[&str] = &[
     "trigger_announce",
     "try_waiting_now",
     "unlock_identity",
+    "update_auto_interface",
     "update_backbone_connection",
     "update_backbone_server",
     "update_lora_interface",

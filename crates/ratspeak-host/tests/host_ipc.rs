@@ -908,6 +908,7 @@ async fn the_messenger_is_refused_every_command_off_its_list() {
     }
     for configuration in [
         "add_tcp_connection",
+        "update_auto_interface",
         "update_tcp_connection",
         "remove_tcp_connection",
         "add_tcp_server",

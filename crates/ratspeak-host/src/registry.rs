@@ -200,6 +200,7 @@ ratspeak_host_macros::registry! {
     interfaces::android_usb_devices,
     interfaces::request_android_usb_device_permission,
     interfaces::enable_auto_interface,
+    interfaces::update_auto_interface,
     interfaces::disable_auto_interface,
     interfaces::api_list_network_interfaces,
     interfaces::add_tcp_connection,

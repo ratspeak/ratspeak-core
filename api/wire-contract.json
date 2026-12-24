@@ -2478,6 +2478,14 @@
         "$ref": "#/outputs/TrustedLinkHosts"
       }
     },
+    "update_auto_interface": {
+      "args": {
+        "$ref": "#/inputs/UpdateAutoInterface"
+      },
+      "reply": {
+        "$ref": "#/outputs/InterfaceQueued"
+      }
+    },
     "update_backbone_connection": {
       "args": {
         "$ref": "#/inputs/UpdateBackboneConnection"
@@ -8876,6 +8884,25 @@
       },
       "required": [
         "host"
+      ],
+      "type": "object"
+    },
+    "UpdateAutoInterface": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "oldName": {
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/inputs/AutoInterfaceOptions"
+        }
+      },
+      "required": [
+        "oldName",
+        "name",
+        "options"
       ],
       "type": "object"
     },

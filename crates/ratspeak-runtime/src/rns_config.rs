@@ -2039,6 +2039,16 @@ const BACKBONE_SERVER_OWNED_KEYS: &[&str] = &[
     "device",
     "client_limit",
 ];
+const AUTO_OWNED_KEYS: &[&str] = &[
+    "group_id",
+    "discovery_scope",
+    "discovery_port",
+    "data_port",
+    "multicast_address_type",
+    "devices",
+    "ignored_devices",
+    "configured_bitrate",
+];
 const HOST_DISCOVERY_OWNED_KEYS: &[&str] = &[
     "discoverable",
     "reachable_on",
@@ -2295,6 +2305,28 @@ pub fn add_auto_interface(config_dir: &Path, name: &str, opts: &AutoInterfaceOpt
     if !safe_interface_name(name) || !safe_auto_options(opts) {
         return false;
     }
+    upsert_interface_block(config_dir, &[name], &auto_interface_block(name, opts))
+}
+
+/// IFAC has no field in Local Network's options, so a hand-set one is kept.
+pub fn update_auto_interface(
+    config_dir: &Path,
+    old_name: &str,
+    name: &str,
+    opts: &AutoInterfaceOptions,
+) -> bool {
+    safe_auto_options(opts)
+        && replace_interface_block(
+            config_dir,
+            old_name,
+            name,
+            &auto_interface_block(name, opts),
+            &[COMMON_OWNED_KEYS, AUTO_OWNED_KEYS],
+            true,
+        )
+}
+
+fn auto_interface_block(name: &str, opts: &AutoInterfaceOptions) -> String {
     let mut block = format!("\n  [[{name}]]\n    type = AutoInterface\n    enabled = true\n");
     if let Some(g) = opts.group_id.as_deref().filter(|s| !s.is_empty()) {
         block.push_str(&format!("    group_id = {g}\n"));
@@ -2324,7 +2356,7 @@ pub fn add_auto_interface(config_dir: &Path, name: &str, opts: &AutoInterfaceOpt
     if let Some(b) = opts.configured_bitrate {
         block.push_str(&format!("    configured_bitrate = {b}\n"));
     }
-    upsert_interface_block(config_dir, &[name], &block)
+    block
 }
 
 pub fn add_tcp_client(config_dir: &Path, name: &str, host: &str, port: u16) -> bool {
@@ -5407,6 +5439,57 @@ mod tests {
             "Field",
             radio(915_000_000, Some(unsafe_name))
         ));
+    }
+
+    #[test]
+    fn local_network_edits_keep_what_was_set_by_hand() {
+        let dir = temp_config_dir();
+        let options = |group: &str| AutoInterfaceOptions {
+            group_id: Some(group.into()),
+            data_port: (group == "valley").then_some(42_000),
+            ..Default::default()
+        };
+        assert!(add_auto_interface(
+            &dir,
+            "Local Network",
+            &options("valley")
+        ));
+        assert!(add_tcp_client(&dir, "Hub", "example.test", 4242));
+        set_interface_keys(
+            &dir,
+            "Local Network",
+            &[
+                ("passphrase", Some("orchard".into())),
+                ("ifac_size", Some("128".into())),
+                ("announce_cap", Some("5".into())),
+            ],
+        )
+        .unwrap();
+        assert!(!update_auto_interface(
+            &dir,
+            "Local Network",
+            "Hub",
+            &options("field")
+        ));
+        assert!(update_auto_interface(
+            &dir,
+            "Local Network",
+            "Home",
+            &options("field")
+        ));
+        let parsed = rns_runtime::config::Config::parse(&read_config(&dir).unwrap()).unwrap();
+        assert!(parsed.subsection("interfaces", "Local Network").is_none());
+        assert!(parsed.subsection("interfaces", "Hub").is_some());
+        let section = parsed.subsection("interfaces", "Home").unwrap();
+        for (key, value) in [
+            ("group_id", Some("field")),
+            ("data_port", None),
+            ("passphrase", Some("orchard")),
+            ("ifac_size", Some("128")),
+            ("announce_cap", Some("5")),
+        ] {
+            assert_eq!(section.get(key), value, "{key}");
+        }
     }
 
     #[test]

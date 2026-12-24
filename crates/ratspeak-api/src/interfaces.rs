@@ -45,6 +45,13 @@ crate::commands! {
         name: Option<String>,
         options: Option<AutoInterfaceOptions>,
     } -> AutoInterfaceEnabled;
+    /// Save new options for `old_name` and restart it. A network name,
+    /// passphrase, or any other key set by hand stays.
+    UpdateAutoInterface = "update_auto_interface" {
+        old_name: String,
+        name: String,
+        options: AutoInterfaceOptions,
+    } -> InterfaceQueued;
     DisableAutoInterface = "disable_auto_interface" { name: Option<String> } -> InterfaceQueued;
     /// Join or resume one of Ratspeak's own servers (`ratspeak-ruby`,
     /// `ratspeak-emerald`, `ratspeak-diamond`). Diamond's first join needs
