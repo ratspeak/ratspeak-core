@@ -1,23 +1,23 @@
 {
   "schemaVersion": 1,
   "product": {
-    "displayVersion": "1.0.2",
-    "marketingVersion": "1.0.2",
+    "displayVersion": "1.0.3",
+    "marketingVersion": "1.0.3",
     "androidArtifactTargets": [
       "aarch64",
       "armv7",
       "x86_64"
     ],
     "platformBuilds": {
-      "androidVersionCode": 1103,
-      "iosBundleVersion": "1103"
+      "androidVersionCode": 1104,
+      "iosBundleVersion": "1104"
     },
     "predecessor": {
-      "displayVersion": "1.0.1",
-      "tag": "v1.0.1",
-      "commit": "f55aa6a802d981b17b7cf4f6e57d90cd906e8d3c",
-      "androidVersionCode": 1102,
-      "iosBundleVersion": "1102"
+      "displayVersion": "1.0.2",
+      "tag": "v1.0.2",
+      "commit": "5411da3f946ee820e3d1978b185545ae2e040f32",
+      "androidVersionCode": 1103,
+      "iosBundleVersion": "1103"
     }
   },
   "toolchains": {
@@ -36,16 +36,16 @@
       "name": "rsReticulum",
       "repository": "https://github.com/ratspeak/rsReticulum.git",
       "path": "../rsReticulum",
-      "commit": "bff4d6384df2842bc0fd08d6048be19c8b6fc4c4",
-      "version": "1.6.1"
+      "commit": "e300fa4c30549a38aafe457211571750c1515b5e",
+      "version": "1.6.2"
     },
     {
       "id": "rslxmf",
       "name": "rsLXMF",
       "repository": "https://github.com/ratspeak/rsLXMF.git",
       "path": "../rsLXMF",
-      "commit": "86b65cd5551c51dafe201535cecbca75a009028d",
-      "version": "1.6.1"
+      "commit": "69ffd4b124c3fd4734d304836aa958653c50e784",
+      "version": "1.6.2"
     },
     {
       "id": "rslxst",

@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.2</string>
+	<string>1.0.3</string>
 	<key>CFBundleVersion</key>
-	<string>1103</string>
+	<string>1104</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Ratspeak Core uses Bluetooth to connect to radios and nearby phones when you turn them on.</string>
 	<key>NSExtension</key>

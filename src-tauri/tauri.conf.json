@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Ratspeak Core",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "identifier": "org.ratspeak.core",
   "build": {
     "frontendDist": "../dashboard"
@@ -41,10 +41,10 @@
       "icons/icon.ico"
     ],
     "android": {
-      "versionCode": 1103
+      "versionCode": 1104
     },
     "iOS": {
-      "bundleVersion": "1103"
+      "bundleVersion": "1104"
     },
     "linux": {
       "appimage": {

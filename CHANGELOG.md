@@ -5,6 +5,8 @@ changes that materially affect how an artifact is reproduced.
 
 ## [Unreleased]
 
+## [1.0.3]
+
 ### Added
 
 - Messages, attachments, contacts, identity keys, and recovery phrases are encrypted on this device. Data you already have is encrypted once, the first time this version starts.
@@ -28,6 +30,7 @@ changes that materially affect how an artifact is reproduced.
 ### Build and compatibility
 
 - SQLCipher, with ciphers from the Rust crates the network already uses, replaces SQLite. Earlier versions can't open a profile this one has encrypted.
+- Built with rsReticulum 1.6.2 and rsLXMF 1.6.2.
 
 ## [1.0.2]
 
