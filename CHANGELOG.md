@@ -12,7 +12,7 @@ changes that materially affect how an artifact is reproduced.
 - Messages, attachments, contacts, identity keys, and recovery phrases are encrypted on this device. Data you already have is encrypted once, the first time this version starts.
 - If a restored backup or a new device brings your data without its key, your recovery phrase, a Ratspeak backup, or an identity key opens it.
 - On iPhone, Settings › Privacy can keep a copy of the key in iCloud Keychain, so a new iPhone restored from a backup opens your data by itself. It’s off until you turn it on.
-- Network reminds you to save your recovery phrase until you do, or close the reminder.
+- Identity reminds you to save your recovery phrase until you do, or close the reminder.
 - One passcode locks both apps, if you want one, and Face ID, Touch ID, or your fingerprint opens them. After a restart, type it once.
 - Radios can use a network name and passphrase, for private networks. They’re in the radio’s settings.
 - If a Ratspeak 1.x database is damaged, the update keeps everything that still reads, saves the original, and tells you what couldn't be read.
