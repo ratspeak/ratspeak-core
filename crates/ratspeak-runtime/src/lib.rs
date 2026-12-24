@@ -6941,6 +6941,8 @@ async fn push_stats_once(state: &AppState) {
     };
 
     let path_observation_started = Instant::now();
+    // When it looked: an interface start that ends after this is not in the answer.
+    let polled_at = crate::state::wall_now();
     let (iface_result, path_result, link_result) = tokio::join!(
         handle.query_control(rns_transport::messages::TransportQuery::GetInterfaceStats),
         crate::transport_observation::authoritative_path_table(&handle),
@@ -6975,16 +6977,11 @@ async fn push_stats_once(state: &AppState) {
         _ => 0,
     };
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64();
-
     let any_online = iface_stats.interfaces.iter().any(|row| row.online);
     let connected = any_online && network_ownership::shared_connection_ready(&handle);
 
     let stats = StatsSnapshot {
-        timestamp: now,
+        timestamp: polled_at,
         connected,
         last_announce_at: last_announce_at_secs(state).as_f64(),
         network_ownership: Some(network_ownership::snapshot(state)),
@@ -7375,6 +7372,7 @@ async fn poll_stats_loop(
         // client mode; recent announces stay local dashboard state.
         let stats = {
             let path_observation_started = Instant::now();
+            let polled_at = crate::state::wall_now();
             let (iface_result, path_result, link_result, announce_result) = tokio::join!(
                 handle.query_control(rns_transport::messages::TransportQuery::GetInterfaceStats),
                 crate::transport_observation::authoritative_path_table(&handle),
@@ -7797,16 +7795,11 @@ async fn poll_stats_loop(
                 }
             }
 
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs_f64();
-
             let any_online = iface_stats.interfaces.iter().any(|row| row.online);
             let connected = any_online && network_ownership::shared_connection_ready(&handle);
 
             StatsSnapshot {
-                timestamp: now,
+                timestamp: polled_at,
                 connected,
                 last_announce_at: last_announce_at_secs(&state).as_f64(),
                 network_ownership: Some(network_ownership::snapshot(&state)),
