@@ -763,10 +763,12 @@ pub(crate) async fn unlock_protected_identity(
                 }
                 Some(identity)
             }
-            Err(PasscodeError::Unchecked(
-                error @ (vault::VaultError::WrongPin { misses, wait }
-                | vault::VaultError::Wait { misses, wait }),
-            )) => {
+            Err(PasscodeError::Unchecked(error)) => {
+                let (vault::VaultError::WrongPin { misses, wait }
+                | vault::VaultError::Wait { misses, wait }) = error
+                else {
+                    return Err(pin_refusal(error));
+                };
                 return Ok(UnlockOutcome {
                     ok: false,
                     kind: LockKind::Passcode,
@@ -779,7 +781,6 @@ pub(crate) async fn unlock_protected_identity(
                     }),
                 });
             }
-            Err(PasscodeError::Unchecked(error)) => return Err(pin_refusal(error)),
             Err(error) => return Err(super::app_lock::refused(error)),
         }
     } else {
